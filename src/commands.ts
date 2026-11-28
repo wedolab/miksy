@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { cachePaths, canonical, restorePaths, fold, homeDir, inside, pathKey, quoteArg, sameKey, samePath, slash, driveRoot, expandHome, TILDE, trimSlash, realPath } from "./paths";
 import { shimNotes } from "./shim";
 import type { RenderResult } from "./adapter";
-import { apply, applyPlanned, approvalExclude, conflictFile, describe, plan, verifyMerges, type Action } from "./apply";
+import { apply, applyPlanned, approvalExclude, conflictFile, describe, plan, setSecretValues, verifyMerges, type Action } from "./apply";
 import { cacheGit, gitCaching } from "./git";
 import { agentNote, decisionTitle, dialogTitle, askTrust, dialogOwn, dialogPrint, ownApprovals, executableSettings, ownFiles, type PendingTrust, pendingText, saveDecision, type TrustAgent, trustedByMiksy, trustMark, trustState, folderId, isReplaced } from "./trust";
 import { blocksOf as blocksWithMachine, ensureMachineId, machineId, machineUnknown, noteMachine, noteSkipped, resetSkipped, restoreSkipped, skippedReason } from "./machineid";
@@ -345,6 +345,8 @@ function runTarget(
       if (exposed) result.warnings.push(exposed);
       result.warnings.push(...groupWarnings(adapter, t, manifest, machine));
     }
+    // Сторож отпечатков слияний: значения секретов этого запуска в учёт не идут (круг 12k)
+    setSecretValues(Object.values(secrets));
     actions = makePlan(prev);
     // Тихая запись exclude (переход на блок с меткой, уборка блока без метки) в выводе не видна; --dry-run её не делает
     if ("dry-run" in flags) actions = actions.filter((a) => !(a.kind === "exclude" && a.quiet));
@@ -453,6 +455,12 @@ function runTarget(
       markGroup(st, cmd, t);
       dirty = true;
     }
+    // Отпечатки значений слияний — тихо, и без изменений файлов (учёт до 12k их не знал)
+    if (st && !("dry-run" in flags)) {
+      const was = JSON.stringify(st.mergeValues ?? {});
+      withMergeValues(st, result.mergeValues, st);
+      if (JSON.stringify(st.mergeValues ?? {}) !== was) dirty = true;
+    }
     if (dirty) saveManifest(manifest);
     return 0;
   }
@@ -506,6 +514,8 @@ function runTarget(
   else delete state.secrets;
   setServers(state, conflicts || failed ? unionServers(prev.servers, servers) : servers);
   markGroup(state, cmd, t);
+  // Частичная запись: отпечатки — прежние (что записалось до ошибки, следующий sync примет по совпадению с новым)
+  withMergeValues(state, failed ? undefined : result.mergeValues, prev);
   setOwnMcp(state, cmd === "sync" ? ownMcpOf(adapter, t.target, machine, state, prev)
     : state.ownMcp && Object.fromEntries(Object.entries(state.ownMcp).filter(([k]) => state.files[k])));
   // Доверие ставил miksy (сейчас, раньше или до «забыть») — помнится, пока цель в учёте; после clean — отметкой
@@ -603,6 +613,18 @@ function forgottenHint(dirs: string[], manifest: Manifest, machine: Machine, age
   return `\n${parts.join("\n")}${outside ? back : ""}`;
 }
 
+// Отпечатки значений своих имён слияний (TargetState.mergeValues; круг 12k): из плана — для обработанных ключей, прежние —
+// для остальных (файл не прочитан, отказ git); только имена, которыми цель владеет
+function withMergeValues(st: TargetState, planned: RenderResult["mergeValues"], prev: TargetState) {
+  const out: NonNullable<TargetState["mergeValues"]> = {};
+  for (const [file, keys] of Object.entries(st.merges)) for (const [k, names] of Object.entries(keys)) {
+    const src = planned?.[file]?.[k] ?? prev.mergeValues?.[file]?.[k] ?? {};
+    const pick = Object.fromEntries(names.filter((n) => src[n]).map((n) => [n, src[n]]));
+    if (Object.keys(pick).length) (out[file] ??= {})[k] = pick;
+  }
+  if (Object.keys(out).length) st.mergeValues = out;
+  else delete st.mergeValues;
+}
 function setOwnMcp(st: TargetState, v: Record<string, string[]> | undefined) {
   if (v && Object.keys(v).length) st.ownMcp = v;
   else delete st.ownMcp;

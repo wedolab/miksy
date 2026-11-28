@@ -56,6 +56,9 @@ export interface RenderResult {
   // Свои файлы и одобрения цели, как их считал план доверия (с файлами miksy, узнанными после «забыть»): по ним
   // смотрит miksy trust <проект>
   trustOwn?: OwnFiles;
+  // Отпечатки значений своих имён слияний после этого плана (TargetState.mergeValues; круг 12k) — заполняет plan,
+  // в учёт их пишет sync/clean: после записи, а без изменений — тихо
+  mergeValues?: Record<string, Record<string, Record<string, string>>>;
 }
 
 // Что агент видит сейчас из ручных конфигов — для сравнения при миграции

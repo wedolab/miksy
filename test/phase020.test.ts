@@ -103,7 +103,9 @@ function asBefore020(f: ReturnType<typeof cliFixture>) {
       const q = swap(p);
       files2[q] = files.includes(p) ? sha(read(p)) : h;
     }
-    targets[id.replace(/^antigravity\|/, "gemini|")] = { ...st, files: files2 };
+    // Учёт до 0.2.0 отпечатков значений слияний (mergeValues, круг 12k) не знал
+    const { mergeValues: _, ...old } = st;
+    targets[id.replace(/^antigravity\|/, "gemini|")] = { ...old, files: files2 };
   }
   writeFileSync(state, JSON.stringify({ ...manifest, targets }, null, 2));
   const ex = `${f.ws}/Org/p1/.git/info/exclude`;

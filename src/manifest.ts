@@ -15,6 +15,10 @@ import { knownNoModes, noModeAt, noModesList, setMode, tryChmod } from "./modes"
 export interface TargetState {
   files: Record<string, string>; // абсолютный путь → sha256 записанного содержимого
   merges: Record<string, Record<string, string[]>>; // файл → JSON(key) → имена, которыми владеем
+  // Отпечаток записанного значения каждого своего имени слияния (definitionHash: по смыслу — порядок полей и вид файла не
+  // важны; круг 12k): файл → JSON(key) → имя → хеш. Значение на диске не совпало и не равно новому — правка вручную,
+  // конфликт. Нет отпечатка (учёт до 12k) — как раньше, первый sync его запишет. Отдельным полем: прежние версии его не знают
+  mergeValues?: Record<string, Record<string, Record<string, string>>>;
   exclude: Record<string, string[]>; // .git/info/exclude → наши строки
   toml?: Record<string, { hash: string; names: string[]; definitions?: Record<string, string> }>; // MCP по именам и семантическим хешам
   blocks?: Record<string, string>; // общий markdown → хеш нашего блока
@@ -103,7 +107,7 @@ export const emptyState = (): TargetState => ({ files: {}, merges: {}, exclude: 
 // Учёт цели — на записи внутри каталога dir (far) и остальные (near: ключи в домашних конфигах, доверие,
 // обёртки в local/run). Без обращения к диску. clean каталога, до которого не дотянуться, убирает near, а
 // far оставляет — по нему miksy узнает свои файлы, когда диск вернётся — или забывает (--forget)
-const PARTS = ["files", "merges", "exclude", "toml", "blocks", "originals", "links", "aliases", "approvals", "ownMcp"] as const;
+const PARTS = ["files", "merges", "mergeValues", "exclude", "toml", "blocks", "originals", "links", "aliases", "approvals", "ownMcp"] as const;
 export function splitState(st: TargetState, dir: string): { near: TargetState; far: TargetState } {
   const near = emptyState(), far = emptyState();
   const pick = (p: string) => (inside(p, dir) ? far : near);
@@ -155,6 +159,10 @@ function validState(state: unknown): state is TargetState {
       if (!names(keyPath) || !keyPath.length || !names(valueNames)) return false;
     }
   }
+  // Отпечатки слияний — справочные: не той формы — убираются (sync запишет заново), учёт не «повреждён» (круг 12k)
+  if (state.mergeValues !== undefined && (!record(state.mergeValues) || !Object.values(state.mergeValues).every((keys) => record(keys)
+    && Object.values(keys).every((byName) => record(byName) && Object.values(byName).every((h) => typeof h === "string")))))
+    delete state.mergeValues;
   if (state.toml !== undefined && (!record(state.toml) || !Object.values(state.toml).every((v) => record(v) && typeof v.hash === "string" && names(v.names)))) return false;
   if (state.links !== undefined && (!record(state.links) || !Object.values(state.links).every((v) => typeof v === "string"))) return false;
   if (state.aliases !== undefined && (!record(state.aliases) || !Object.values(state.aliases).every(names))) return false;
@@ -266,7 +274,7 @@ export function canonicalState(state: TargetState): TargetState {
 // защита симлинка и логические пути остаются под тем же ключом, что и сам файл
 export const hasAny = (st: TargetState) => ["files", "merges", "exclude", "toml", "blocks", "originals", "trust", "approvals"].some((p) => Object.keys((st as any)[p] ?? {}).length);
 function mergeStates(into: TargetState, from: TargetState): TargetState {
-  for (const part of ["files", "merges", "exclude", "toml", "blocks", "originals"] as const) {
+  for (const part of ["files", "merges", "mergeValues", "exclude", "toml", "blocks", "originals"] as const) {
     for (const [p, value] of Object.entries(from[part] ?? {})) {
       const key = pathKey(p);
       if (part === "files" && isLink(p)) (into.links ??= {})[key] ??= p;
@@ -312,8 +320,19 @@ const diskText = (p: string): string | null => {
   try { return readFileSync(p, "utf8"); } catch { return null; }
 };
 
-function mergeEntry(part: "files" | "merges" | "exclude" | "toml" | "blocks" | "originals", dest: Record<string, any>, key: string, value: any) {
+function mergeEntry(part: "files" | "merges" | "mergeValues" | "exclude" | "toml" | "blocks" | "originals", dest: Record<string, any>, key: string, value: any) {
   if (!(key in dest)) { dest[key] = structuredClone(value); return; }
+  if (part === "mergeValues") {
+    // Две записи одного имени с разными отпечатками — отпечатка нет (как учёт до 12k): без ложной «правки вручную»
+    for (const [k, byName] of Object.entries<Record<string, string>>(value)) {
+      const into = (dest[key][k] ??= {});
+      for (const [n, h] of Object.entries(byName)) {
+        if (!(n in into)) into[n] = h;
+        else if (into[n] !== h) delete into[n];
+      }
+    }
+    return;
+  }
   if (part === "merges") {
     for (const [k, names] of Object.entries<string[]>(value))
       dest[key][k] = [...new Set([...(dest[key][k] ?? []), ...names])];

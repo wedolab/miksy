@@ -64,6 +64,17 @@ const UNKNOWN_WHY = "учёт: при миграции для файла наш�
 const readJson = (p: string) => (existsSync(p) ? readJsoncText(readFileSync(p, "utf8")) : {});
 const get = (o: any, key: string[]) => key.reduce((x, k) => (x == null ? undefined : x[k]), o);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// Значения ключей слияния — по смыслу (порядок полей, вид JSONC не важны): definitionHash (круг 12k)
+const sameValue = (a: unknown, b: unknown) => a !== undefined && b !== undefined && definitionHash(a) === definitionHash(b);
+// Значения секретов (local/secrets.env) этого запуска: сторож отпечатков (круг 12k) — значение, в котором оказался секрет,
+// отпечатком в учёт не идёт (хеш короткого секрета подбирается). miksy секреты в общие файлы не пишет (обёртки), сторож — на
+// будущее. Задаёт sync перед планом целей
+let secretValues: string[] = [];
+export const setSecretValues = (values: string[]) => { secretValues = values.filter((v) => v.length >= 4); };
+const fingerprint = (v: unknown): string | null => {
+  const text = JSON.stringify(v) ?? "";
+  return secretValues.some((s) => text.includes(s) || text.includes(JSON.stringify(s).slice(1, -1))) ? null : definitionHash(v);
+};
 
 function setAt(o: any, key: string[], value: unknown) {
   let x = o;
@@ -594,6 +605,8 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   }
 
   // Слияние ключей: владеем отдельными именами внутри объекта (например, MCP-серверами)
+  // Отпечатки — заново на каждый план (applyPlanned пересчитывает план с тем же result)
+  delete result.mergeValues;
   const merges = new Map<string, { abs: string; key: string[]; data: Record<string, unknown>; optional: boolean; roots: string[]; secret: string[] }>();
   for (const f of result.files) {
     if (f.mode !== "merge" || f.format !== "json") continue;
@@ -660,30 +673,61 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     const adopt: string[] = [];
     const own: string[] = [];
     const leaks = visibleToGit(path) ? new Set(secret) : new Set<string>();
+    // Отпечатки записанных значений (учёт 12k) и те, что будут после этого плана (result.mergeValues)
+    const recorded = prev.mergeValues?.[pathKey(path)]?.[JSON.stringify(key)] ?? {};
+    const next: Record<string, string> = {};
+    const remember = (name: string, value: unknown) => { const h = fingerprint(value); if (h) next[name] = h; };
+    const keepOld = (name: string) => { if (recorded[name]) next[name] = recorded[name]; };
+    // Своё значение на диске изменено после записи: отпечаток есть, не совпал, и это не новое значение (круг 12k)
+    const edited = (name: string) => !!recorded[name] && name in current && definitionHash(current[name]) !== recorded[name];
+    const where = `${path} ${JSON.stringify(key)}`;
+    // Файл проекта бывает и в общей папке двух машин — тогда правка может быть и её (11d)
+    const by = target.scope === "project" && inside(path, target.dir) ? "вручную или другой машиной (общая папка)" : "вручную";
     for (const [name, value] of Object.entries(data)) {
       if (leaks.has(name)) {
         // Записанный раньше остаётся как был (и в учёте); новое значение секрета не пишем
-        if (owned.includes(name) && name in current) own.push(name);
-        actions.push({ kind: "conflict", abs: `${path} ${JSON.stringify(key)}.${name}`, why: "сервер с секретом не сливаю в чужой файл проекта: он виден git (exclude скрывает только файлы miksy), git add отправил бы в репо команды ссылки на обёртки и файлы секретов этой машины (у остальных ${ADAPTERS[owner]?.title ?? owner} не запустится). Удалите или переименуйте этот файл — miksy создаст свой, скрытый exclude; либо уберите секрет из определения сервера" });
+        if (owned.includes(name) && name in current) { own.push(name); keepOld(name); }
+        actions.push({ kind: "conflict", abs: `${where}.${name}`, why: "сервер с секретом не сливаю в чужой файл проекта: он виден git (exclude скрывает только файлы miksy), git add отправил бы в репо команды ссылки на обёртки и файлы секретов этой машины (у остальных ${ADAPTERS[owner]?.title ?? owner} не запустится). Удалите или переименуйте этот файл — miksy создаст свой, скрытый exclude; либо уберите секрет из определения сервера" });
         continue;
       }
       if (name in current && !owned.includes(name)) {
-        if (same(current[name], value)) { adopt.push(name); own.push(name); }
-        else if (force) { set[name] = value; own.push(name); }
-        else actions.push({ kind: "conflict", abs: `${path} ${JSON.stringify(key)}.${name}`, why: "ключ уже есть и создан не miksy" });
+        if (sameValue(current[name], value)) { adopt.push(name); own.push(name); remember(name, value); }
+        else if (force) { set[name] = value; own.push(name); remember(name, value); }
+        else actions.push({ kind: "conflict", abs: `${where}.${name}`, why: "ключ уже есть и создан не miksy" });
         continue;
       }
       own.push(name);
-      if (!same(current[name], value)) set[name] = value;
+      if (sameValue(current[name], value)) { remember(name, value); continue; }
+      // Своё значение изменено после последнего sync и не совпало с новым — не перезаписывать молча (как файлы)
+      if (owned.includes(name) && edited(name) && !force) {
+        keepOld(name);
+        actions.push({ kind: "conflict", abs: `${where}.${name}`, why: `сервер ${name} изменён ${by} после последнего sync — не перезаписываю: перенесите правку в слои или перезапишите его версией miksy — sync с --force (бэкап файла будет)` });
+        continue;
+      }
+      set[name] = value;
+      remember(name, value);
       // Свой сервер, закомментированный в файле (круг 11y): разбор его не видит — записывается снова, с предупреждением
       if (owned.includes(name) && !(name in current) && notes.get(path)?.some((c) => c.replace(/\s+/g, "").includes(`${JSON.stringify(name)}:`))) {
         const w = `сервер ${name} закомментирован в ${path} — miksy записал его снова; выключить его на этой машине — miksy mcp off ${name}`;
         if (!result.warnings.includes(w)) result.warnings.push(w);
+      } else if (owned.includes(name) && !(name in current) && !result.clean) {
+        // Пропал из файла: чаще всего открытая сессия агента перезаписала файл своей копией — улик ручного удаления нет
+        // (круг 12k): записывается снова, одной строкой
+        const w = `сервер ${name} пропал из ${path} — записан снова; не нужен на этой машине — miksy mcp off ${name}`;
+        if (!result.warnings.includes(w)) result.warnings.push(w);
       }
     }
     // Сервер пропущен (нет переменных), но записан раньше — остаётся как был и в учёте
-    for (const n of owned) if (!(n in data) && keep.has(n) && n in current) own.push(n);
-    const remove = owned.filter((n) => !(n in data) && n in current && !keep.has(n));
+    for (const n of owned) if (!(n in data) && keep.has(n) && n in current) { own.push(n); if (recorded[n]) keepOld(n); else remember(n, current[n]); }
+    // Больше не нужен (clean, убран из слоёв): изменённый вручную — не удалять без --force (как файл)
+    const remove = owned.filter((n) => !(n in data) && n in current && !keep.has(n)).filter((n) => {
+      if (force || !edited(n)) return true;
+      own.push(n);
+      keepOld(n);
+      actions.push({ kind: "conflict", abs: `${where}.${n}`, why: `сервер ${n} больше не нужен, но изменён ${by} после последнего sync — не удаляю: уберите его сами или sync/clean с --force (бэкап файла будет)` });
+      return false;
+    });
+    if (Object.keys(next).length) ((result.mergeValues ??= {})[pathKey(path)] ??= {})[JSON.stringify(key)] = next;
     if (Object.keys(set).length || remove.length || adopt.length || !same([...owned].sort(), [...own].sort()))
       actions.push({ kind: "merge", abs: path, key, set, remove, adopt, own, roots, beforeHash: hashes.get(path)! });
     else if (!chmodded.has(path)) {
@@ -742,7 +786,9 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       const definitions = recorded?.definitions ?? Object.fromEntries((recorded?.names ?? []).filter((n) => n in parts.servers).map((n) => [n, definitionHash(parts.servers[n])]));
       const conflicts = new Set<string>();
       for (const n of recorded?.names ?? []) {
-        if ((!Object.hasOwn(current, n) || definitionHash(current[n]) !== definitions[n]) && !force) {
+        // Таблица на диске совпала с новым определением из слоя — принять молча (круг 12k)
+        const asNew = Object.hasOwn(current, n) && n in data && !differingFields(current[n], data[n]).length;
+        if ((!Object.hasOwn(current, n) || definitionHash(current[n]) !== definitions[n]) && !asNew && !force) {
           conflicts.add(n);
           actions.push({ kind: "conflict", abs: `${path} ${table}.${n}`, why: "TOML: таблица изменена или удалена вручную (--force перехватит учтённое имя)" });
         }
@@ -977,7 +1023,7 @@ export function conflictFile(abs: string): string | null {
 // План считает файл дважды (сверка правки, уборка) — один раз (большой ~/.claude.json)
 let mergedCache: Map<string, { text: string; doc: any }> | null = null;
 function mergedFile(file: string, list: (Extract<Action, { kind: "merge" }> | TrustAction)[], created: string[] = []): { text: string; doc: any } {
-  const id = mergedCache && file + " " + JSON.stringify(list) + " " + JSON.stringify(created);
+  const id = mergedCache && file + "\0" + JSON.stringify(list) + "\0" + JSON.stringify(created);
   const hit = id ? mergedCache!.get(id) : undefined;
   if (hit) return hit;
   const r = mergedFileNow(file, list, created);

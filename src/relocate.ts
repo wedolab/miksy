@@ -147,6 +147,7 @@ export function applyMoves(m: Manifest, moves: Move[], roots: Move[] = []): Mani
   const move = (st: TargetState): TargetState => {
     const out: TargetState = { ...st, files: keys(st.files)!, merges: keys(st.merges)!, exclude: keys(st.exclude)! };
     if (st.toml) out.toml = keys(st.toml);
+    if (st.mergeValues) out.mergeValues = keys(st.mergeValues);
     if (st.blocks) out.blocks = keys(st.blocks);
     if (st.originals) out.originals = keys(st.originals, (o) => ({ ...o, path: mp(o.path) }));
     if (st.links) out.links = keys(st.links, mp);
