@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Resolved, Skill } from "./types";
 import { count } from "./plural";
+import { lfsMissingText, lfsResolve } from "./lfs";
 import { ADAPTERS } from "./agents";
 
 export type AgentId = string;
@@ -353,13 +354,15 @@ function readCommitted(dir: string, path: string, warn: (s: string) => void, dep
   }
   const data = blobs(dir, files.map((f) => f.sha));
   const crlf = checkoutCrlf(dir, files.map((f) => f.repoPath));
-  return files.map((f) => {
-    const raw = data.get(f.sha) ?? Buffer.alloc(0);
+  return files.flatMap((f) => {
+    // Файл в git LFS: в коммите — указатель; содержимое — из хранилища LFS репо, нет его — файл не доставляется (круг 12h)
+    const raw = lfsResolve(data.get(f.sha) ?? Buffer.alloc(0), dir);
+    if (!raw) { warn(lfsMissingText(f.rel, dir)); return []; }
     const binary = raw.includes(0);
     const text = raw.toString("utf8");
     // Переводы строк — как в выгрузке git (core.autocrlf, .gitattributes eol), содержимое — из коммита
     const content = !binary && crlf.has(f.repoPath) ? text.replace(/\r?\n/g, "\r\n") : text;
-    return { rel: f.rel, content, executable: f.executable, binary };
+    return [{ rel: f.rel, content, executable: f.executable, binary }];
   }).sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
@@ -382,10 +385,19 @@ export function withTeamSkills(
   const own = new Set(cfg.skills.map((s) => s.item.name));
   const excluded = new Set(cfg.skillExcludes ?? []);
   const added: Resolved["skills"] = [];
-  for (const s of wanted) {
-    if (s.seenBy.includes(agent as AgentId) || excluded.has(s.name)) continue;
+  // Разные имена, одинаковые после приведения к a-z, 0-9, «-» (A_B и a-b): доставляется один — первый по пути в репо,
+  // об остальных — предупреждение с обоими именами (круг 12h)
+  const eligible = wanted.filter((s) => !s.seenBy.includes(agent as AgentId) && !excluded.has(s.name) && !own.has(safeName(s.name)));
+  const taken = new Map<string, (typeof wanted)[number]>();
+  for (const s of [...eligible].sort((x, y) => (x.source.path < y.source.path ? -1 : x.source.path > y.source.path ? 1 : 0)))
+    if (!taken.has(safeName(s.name))) taken.set(safeName(s.name), s);
+  for (const s of eligible) {
     const name = safeName(s.name);
-    if (own.has(name)) continue;
+    const first = taken.get(name)!;
+    if (first !== s) {
+      warnings.push(`skill «${s.name}» (${s.source.path}) и «${first.name}» (${first.source.path}) после приведения имени к виду a-z, 0-9, «-» совпадают (${name}) — доставлен «${first.name}»; переименуйте один из них`);
+      continue;
+    }
     const src = s.source;
     const files = committedSkill(projectDir, src.path, (w) => warnings.push(`skill ${s.name}: ${w}`));
     if (!files) continue;

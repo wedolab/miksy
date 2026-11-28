@@ -6,7 +6,7 @@ import { envLine, nakedInText, nakedSecrets, redact, redactArgs, SECRET_KEY, ski
 import { LAYER_PARTS, loadSecrets, configRoot } from "./load";
 import type { Machine, McpServer } from "./types";
 
-import { slash, trimSlash } from "./paths";
+import { caseless, slash, trimSlash } from "./paths";
 
 // Каталог слоя по уровню: global | workspace | путь в дереве (Org, Org/Team, Org/proj)
 // Уровень — только имена каталогов через «/»: без .., абсолютных путей, дисков и обратной косой;
@@ -89,8 +89,9 @@ export function fromNative(
     ["WORKSPACE", machine.workspace],
     ["HOME", machine.home],
   ].map(([k, v]) => [k, trim(v)] as [string, string]).sort((a, b) => b[1].length - a[1].length);
+  // Без регистра — Windows и том macOS/Linux, который регистр не различает (круг 12h)
   const win = machine.os === "windows";
-  const find = (s: string, p: string, from: number) => (win ? s.toLowerCase().indexOf(p.toLowerCase(), from) : s.indexOf(p, from));
+  const find = (s: string, p: string, from: number) => (win || (p.startsWith("/") && caseless(p)) ? s.toLowerCase().indexOf(p.toLowerCase(), from) : s.indexOf(p, from));
   const boundary = (s: string, j: number) => j >= s.length || /[/\\\s"';,=)\]}]/.test(s[j]);
   const all = (s: string, p: string) => { const at: number[] = []; if (!p) return at; for (let i = find(s, p, 0); i >= 0; i = find(s, p, i + 1)) if (p.endsWith("/") || boundary(s, i + p.length)) at.push(i); return at; };
   type Span = { from: number; to: number };

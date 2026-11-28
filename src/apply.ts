@@ -5,7 +5,7 @@ import { canonical, escapes, guard, inside, safeRelative } from "./bounds";
 import { fold, pathKey, slash } from "./paths";
 import { headerMark } from "./marks";
 import { ADAPTERS } from "./agents";
-import { GitError, gitMemo, gitSpawn, gitWhy, protectedBy, trackedPaths } from "./git";
+import { GitError, gitMemo, gitSpawn, gitText, gitWhy, protectedBy, trackedPaths } from "./git";
 import { backup, neverCopied, originalBackup, runDir } from "./backup";
 import { blockHash, hashMarkers, instructionBlock, joinOutside, splitInstructions } from "./instructions";
 import { type ApproveAction, editTrustToml, readTrust, trustId, trustPlan, trustValue, type TrustAction } from "./trust";
@@ -51,7 +51,11 @@ export type Action = { sensitive?: boolean; original?: boolean; restoreBlock?: b
   // (dropped — снятые: за ними нет файлов); foreignOnly — меняются только они
   | { kind: "exclude"; abs: string; roots?: string[]; lines: string[]; pre?: string[]; owner: string; unrecorded?: boolean; current?: string[]; claim?: { owner: string; machine: string | null }[];
       others?: { owner: string; machine: string | null; lines: string[] }[]; dropped?: string[]; foreignOnly?: true; quiet?: true }
-  | { kind: "conflict"; abs: string; why: string });
+  // failure — место не изменено из-за сбоя среды (git, ошибка ОС при чтении), а не из-за содержимого: «ОШИБКА», код 1 (круг 12h)
+  | { kind: "conflict"; abs: string; why: string; failure?: true });
+
+// Сбой среды, а не решение по содержимому файла: git не ответил или ОС не дала прочитать (у ошибки есть код errno)
+export const envFailure = (e: unknown) => e instanceof GitError || typeof (e as NodeJS.ErrnoException | null)?.code === "string";
 
 const UNKNOWN_WHY = "учёт: при миграции для файла нашлись разные записи — хеш неизвестен, проверьте файл (--force перезапишет, бэкап будет)";
 
@@ -210,7 +214,13 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     ...result.files.filter((f) => f.sensitive || f.mode === "merge").map((f) => pathKey(join(rootOf(f.base), f.path))),
     ...Object.keys(prev.merges), ...Object.keys(prev.toml ?? {}),
   ]);
-  const finish = (list: Action[]) => markSensitive(list, sensitivePaths);
+  // Пути, где план отказал из-за сбоя среды (git, ОС): их конфликты — ошибки (круг 12h)
+  const failedPaths = new Set<string>();
+  const failed = (path: string, e: unknown) => { if (envFailure(e)) failedPaths.add(path); };
+  const finish = (list: Action[]) => {
+    for (const a of list) if (a.kind === "conflict" && failedPaths.has(a.abs)) a.failure = true;
+    return markSensitive(list, sensitivePaths);
+  };
   // Права, до которых надо исправить существующий файл; null — исправлять нечего (или Windows)
   // На диске, где права не меняются (точка в учёте, src/modes.ts), — не предлагать: chmod там не действует (круг 12g)
   const modeFix = (p: string, executable = false): number | null => {
@@ -231,11 +241,11 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   // и не удаляем — даже с --force. Сбой git — тоже отказ, а не «не отслеживается»
   const projectPaths = result.files.filter((f) => f.base === "project" && safeRelative(f.path)).map((f) => f.path);
   let tracked = new Set<string>();
-  let projectGitError: string | null = null;
+  let projectGitError: Error | null = null;
   try {
     if (target.scope === "project") tracked = new Set(trackedPaths(target.dir, projectPaths));
   } catch (e) {
-    projectGitError = (e as Error).message;
+    projectGitError = e as Error;
   }
   // Вложенное git-репо (или submodule) между файлом и корнем цели: индекс цели файла не видит,
   // exclude цели на него не действует — файл принадлежит вложенному репо
@@ -276,7 +286,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       }
       let top: string | null = null;
       if (target.scope === "project" && inside(path, target.dir) && real === path) {
-        if (projectGitError) throw new Error(projectGitError);
+        if (projectGitError) throw projectGitError;
         const rel = slash(relative(target.dir, path));
         // Обычные проектные пути уже проверены одним запросом. Ссылки требуют
         // отдельной проверки логического пути, предков и физической цели.
@@ -290,7 +300,8 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       }
       if (top) why = `файл или симлинк отслеживается git-репо ${top} — принадлежит команде (даже с --force)`;
     } catch (e) {
-      why = `сбой git: ${(e as Error).message}`;
+      why = gitText(e, path);
+      failed(path, e);
     }
     gitChecked.set(path, why);
     return why;
@@ -388,7 +399,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     // Импортированные и личные skills размещаются по одним правилам.
     let team: string | null = null;
     try { team = teamCollection(path); }
-    catch (e) { team = `(сбой git: ${(e as Error).message})`; }
+    catch (e) { team = `(${gitText(e, path)})`; failed(path, e); }
     if (team) {
       actions.push({ kind: "conflict", abs: path, why: `каталог ${team} версионирует команда (в индексе есть её файлы) — личный файл не кладу: он лежал бы среди командных и был бы скрыт exclude` +
         (pathKey(path) in prev.files && existsSync(path) ? "; записанный раньше остаётся как есть, обновления не доставляются — удалите его вручную, если не нужен" : "") });
@@ -433,7 +444,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
           ...(known && { known: true }),
           ...(recorded && onDisk !== recorded && { restoreBlock: true }),
           ...((exists && !known && ((!recorded && !old && !!text) || (recorded && onDisk !== recorded))) && { original: true }) });
-      } catch (e) { actions.push({ kind: "conflict", abs: path, why: (e as Error).message }); }
+      } catch (e) { failed(path, e); actions.push({ kind: "conflict", abs: path, why: (e as Error).message }); }
       continue;
     }
     let content = f.content;
@@ -551,7 +562,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       }
       if (parts.block && blockHash(parts.block) !== hash && !force) throw new Error("инструкции: управляемый блок изменён вручную — не удаляю");
       actions.push({ kind: "block", abs: path, content: joinOutside(parts.before, parts.after), hash: null, beforeHash: sha(text), roots: mergeRoots });
-    } catch (e) { actions.push({ kind: "conflict", abs: path, why: (e as Error).message }); }
+    } catch (e) { failed(path, e); actions.push({ kind: "conflict", abs: path, why: (e as Error).message }); }
   }
 
   // Файл (блок) miksy, которого нет в учёте и который miksy больше не пишет (учёт забыт — clean --forget, диск
@@ -634,6 +645,8 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
         hashes.set(path, fileHash(path));
       } catch (e) {
         refused.add(path);
+        // Файл не прочитать (нет доступа, занят) — ошибка, а не «не разбирается»
+        if (envFailure(e)) { failed(path, e); actions.push({ kind: "conflict", abs: path, why: `${(e as Error).message} — не сливаю ключи` }); continue; }
         actions.push({ kind: "conflict", abs: path, why: `файл не разбирается как JSON (или JSONC)${e instanceof JsoncError ? `: ${e.message}` : ""} — не сливаю ключи; исправьте файл и повторите sync` });
         continue;
       }
@@ -772,6 +785,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
         if (mode !== null) actions.push({ kind: "chmod", abs: path, mode, roots });
       }
     } catch (e) {
+      failed(path, e);
       actions.push({ kind: "conflict", abs: path, why: (e as Error).message });
     }
   }
@@ -1050,6 +1064,7 @@ function checkMerged(actions: Action[], made: Made | undefined) {
     try { mergedFile(file, list, madeKeys(made, file)); }
     catch (e) {
       for (let i = actions.length - 1; i >= 0; i--) if (list.includes(actions[i] as never)) actions.splice(i, 1);
+      if (envFailure(e)) { actions.push({ kind: "conflict", abs: file, why: `${(e as Error).message} — не пишу`, failure: true }); continue; }
       actions.push({ kind: "conflict", abs: file, why: `не могу изменить файл, сохранив его вид${e instanceof Error ? ` (${e.message})` : ""} — не пишу; исправьте файл или уберите из него ключи miksy вручную и повторите sync` });
     }
   }
@@ -1216,7 +1231,7 @@ export function describe(a: Action): string {
       const dropped = a.dropped?.length ? `строки другой машины без файлов — убрать: ${a.dropped.join(", ")}` : "";
       return `  .git/info/exclude    ${a.abs} [${a.owner}]: ${a.foreignOnly ? dropped : `${a.lines.join(", ") || "(очистить блок)"}${dropped && `; ${dropped}`}`}`;
     }
-    case "conflict": return `  КОНФЛИКТ             ${a.abs}: ${a.why}`;
+    case "conflict": return a.failure ? `  ОШИБКА               ${a.abs}: ${a.why}` : `  КОНФЛИКТ             ${a.abs}: ${a.why}`;
   }
 }
 

@@ -1,7 +1,7 @@
 // Границы файловой системы: куда miksy вправе писать и что вправе удалять.
 // Путь сравнивается в каноническом виде: симлинки и junction в существующей части пути раскрыты,
 // `..` свёрнуты. Цель должна оставаться внутри своего корня (проект или домашний каталог).
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -48,10 +48,45 @@ export function pathKey(p: string): string {
   // для диагностики; escapes/guard откажут в записи или удалении.
   catch { return slash(resolve(p)); }
 }
-export const samePath = (a: string, b: string) => fold(canonical(a)) === fold(canonical(b));
+// Том без учёта регистра на macOS и Linux (круг 12h, С21): «Foo» и «foo» — один каталог. Проба — ближайшая существующая
+// папка пути, в имени которой есть буквы с другим регистром: тот же объект под именем в другом регистре — регистр не
+// различается. Такой папки нет (или она на другом устройстве) — «различает», как раньше. Кеш — по устройству (dev).
+// Windows — не здесь: там fold() сворачивает регистр всегда
+const caseCache = new Map<number, boolean>();
+export function caseless(path: string): boolean {
+  if (process.platform === "win32") return false;
+  let p = resolve(path);
+  let dev: number | null = null;
+  for (;;) {
+    let st: ReturnType<typeof statSync> | null = null;
+    try { st = statSync(p); } catch { /* нет — выше */ }
+    if (st) {
+      dev ??= st.dev;
+      if (st.dev !== dev) return false;
+      const hit = caseCache.get(dev);
+      if (hit !== undefined) return hit;
+      const b = basename(p);
+      const flipped = [...b].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join("");
+      if (flipped !== b) {
+        let other: ReturnType<typeof statSync> | null = null;
+        try { other = statSync(join(dirname(p), flipped)); } catch { /* нет — регистр различается */ }
+        const answer = !!other && other.ino === st.ino && other.dev === st.dev;
+        caseCache.set(dev, answer);
+        return answer;
+      }
+    }
+    const up = dirname(p);
+    if (up === p) return false;
+    p = up;
+  }
+}
+// Пути равны с учётом регистра ОС: Windows — без регистра всегда; macOS и Linux — без регистра на томе, который его
+// не различает (несуществующий хвост пути, набранный в другом регистре; С21)
+export const sameFolded = (a: string, b: string) => fold(a) === fold(b) || (process.platform !== "win32" && a.toLowerCase() === b.toLowerCase() && caseless(a));
+export const samePath = (a: string, b: string) => sameFolded(canonical(a), canonical(b));
 // То же без отказа: путь, который не раскрывается (недоступный корень workspace — нет диска, ссылка в
 // никуда), сравнивается как записан. Для корней и каталогов обхода, не для границ записи
-export const sameKey = (a: string, b: string) => fold(pathKey(a)) === fold(pathKey(b));
+export const sameKey = (a: string, b: string) => sameFolded(pathKey(a), pathKey(b));
 
 // Own-файл MCP нужен ради keep (пропущенный сервер, записанный раньше), только если он уже записан
 // miksy: на первом sync сохранять нечего, пустой файл лишь конфликтовал бы с файлом пользователя

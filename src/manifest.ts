@@ -368,8 +368,10 @@ export function writeAtomic(path: string, content: string, opts: { executable?: 
   const local = join(configRoot(), "local");
   if (inside(target, local)) {
     opts = { ...opts, sensitive: true };
-    // ФС без прав: chmod без падения (local/ на таком диске — отказ раньше, src/secretfiles.ts)
-    if (process.platform !== "win32") for (let d = dirname(target); inside(d, local); d = dirname(d)) tryChmod(d, 0o700);
+    // ФС без прав: chmod без падения (local/ на таком диске — отказ раньше, src/secretfiles.ts). Папка-ссылка
+    // (local/secrets → другой каталог) — не через неё: права цели ссылки не меняем, как и закрытие local/ (её открытую
+    // цель отказывает sync; круг 12h)
+    if (process.platform !== "win32") for (let d = dirname(target); inside(d, local); d = dirname(d)) if (!isLink(d)) tryChmod(d, 0o700);
   }
   const mode = opts.sensitive ? (opts.executable ? 0o700 : 0o600) : fileMode(existsSync(target) ? statSync(target).mode & 0o7777 : undefined, !!opts.executable);
   const tmp = `${target}.miksy-tmp-${process.pid}-${randomBytes(4).toString("hex")}`;

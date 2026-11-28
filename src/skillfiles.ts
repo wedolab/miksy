@@ -16,6 +16,7 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { gitMemo } from "./git";
+import { lfsMissingText, lfsResolve } from "./lfs";
 import { configRoot, gitIgnored } from "./load";
 import { canonical, inside, slash } from "./paths";
 import { skillFileKind } from "./secrets";
@@ -119,7 +120,10 @@ function readSkillDir(item: Skill, warnings: string[]): Source[] {
         }
         sensitive = true;
       }
-      const raw = readFileSync(path);
+      // Файл в git LFS, а конфигурация выгружена без git-lfs: на диске указатель; содержимое — из хранилища LFS
+      // конфигурации, нет его — файл не доставляется (круг 12h)
+      const raw = lfsResolve(readFileSync(path), root);
+      if (!raw) { warnings.push(`skill ${item.name}: ${lfsMissingText(rel, root)}`); continue; }
       out.push({
         rel,
         content: raw.toString("utf8"),

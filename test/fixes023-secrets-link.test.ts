@@ -45,7 +45,7 @@ for (const kind of ["открытая", "битая"] as const)
     expect({
       codes: [dry.code, real.code], dry: refusals(dry.out, true), real: refusals(real.out, false), create: /файл секрета A_TOKEN: создать/.test(dry.out),
       p1: existsSync(`${w.ws}/Org/p1/opencode.json`), p2: existsSync(`${w.ws}/Org/p2/opencode.json`), p3: existsSync(`${w.ws}/Lab/p3/.opencode/miksy.md`),
-    }, said(dry, real)).toEqual({ codes: [3, 3], dry: 2, real: 2, create: false, p1: false, p2: false, p3: true });
+    }, said(dry, real)).toEqual({ codes: [1, 1], dry: 2, real: 2, create: false, p1: false, p2: false, p3: true });
     // A6: итог — правдой: цели пропущены из-за ошибки, а не «конфликтов … эти места не изменены»
     expect({ skipped: real.out.includes("Целей пропущено из-за ошибки: 2 — в них ничего не записано"), conflicts: /Конфликтов: /.test(real.out) }).toEqual({ skipped: true, conflicts: false });
     // Круг 9b: --dry-run — будущее время, как в строке цели

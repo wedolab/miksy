@@ -226,19 +226,44 @@ export function loadSecrets(root = configRoot()): Record<string, string> {
 // « #» после значения без кавычек — комментарий; "…" — с экранированием \n \r \" \\ (так пишет
 // adopt), '…' — как есть; пустое значение — заданная переменная со значением ""
 export function parseEnv(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of text.replace(/^﻿/, "").split(/\r?\n/)) {
+  return parseEnvLines(text).values;
+}
+
+// Строка secrets.env не по форме (круг 12h): номер строки и причина — без имени, значения и остального текста строки
+// (там может быть секрет). skipped — секрет из строки не задан; иначе значение взято как есть
+export type EnvProblem = { line: number; why: string; skipped: boolean };
+export function parseEnvLines(text: string): { values: Record<string, string>; bad: EnvProblem[] } {
+  const values: Record<string, string> = {};
+  const bad: EnvProblem[] = [];
+  for (const [i, line] of text.replace(/^﻿/, "").split(/\r?\n/).entries()) {
+    // Пустые строки и комментарии — как раньше, без сообщений
+    if (!line.trim() || line.trim().startsWith("#")) continue;
     const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
-    if (!m) continue;
+    if (!m) {
+      bad.push({ line: i + 1, skipped: true, why: line.includes("=") ? "имя не по форме: только латинские буквы, цифры и «_», не с цифры" : "нет знака «=» (ожидается ИМЯ=значение)" });
+      continue;
+    }
     const raw = m[2];
     const dq = raw.match(/^"((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/);
     const sq = raw.match(/^'([^']*)'\s*(?:#.*)?$/);
-    if (dq) out[m[1]] = dq[1].replace(/\\(.)/g, (whole, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c === '"' || c === "\\" ? c : whole));
-    else if (sq) out[m[1]] = sq[1];
-    else out[m[1]] = raw.replace(/(^|\s)#.*$/, "").trim();
+    if (dq) values[m[1]] = dq[1].replace(/\\(.)/g, (whole, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c === '"' || c === "\\" ? c : whole));
+    else if (sq) values[m[1]] = sq[1];
+    else {
+      values[m[1]] = raw.replace(/(^|\s)#.*$/, "").trim();
+      // Значение начинается с кавычки, а кавычки не разобраны (не закрыта или после закрывающей — не комментарий):
+      // значение берётся как есть, вместе с кавычками, — как раньше; об этом — сообщение (круг 12h)
+      if (/^["']/.test(raw)) bad.push({ line: i + 1, skipped: false, why: "кавычка в начале значения не закрыта (или после закрывающей — не комментарий « #…»)" });
+    }
   }
-  return out;
+  return { values, bad };
 }
+
+// Строки local/secrets.env не по форме; файла нет или не прочитать — пусто (об этом скажет загрузка)
+export function secretsProblems(root = configRoot()): EnvProblem[] {
+  try { return parseEnvLines(readFileSync(join(root, "local", "secrets.env"), "utf8")).bad; } catch { return []; }
+}
+export const envProblemText = (p: EnvProblem) =>
+  `local/secrets.env, строка ${p.line}${p.skipped ? " не разобрана" : ""}: ${p.why} — ${p.skipped ? "секрет из неё не задан" : "значение взято как есть, вместе с кавычкой"}`;
 
 export function loadMap(root = configRoot()): MiksyMap {
   const path = join(root, "map.yaml");

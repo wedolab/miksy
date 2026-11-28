@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { UsageError } from "./args";
 import { resolve } from "node:path";
-import { loadSecrets, serviceDir } from "./load";
+import { loadSecrets, secretsProblems, serviceDir } from "./load";
 import { driveRoot, slash, realPath } from "./paths";
 import { enclosingTarget, globalTarget, layersOf, projectTarget } from "./registry";
 import { merge } from "./resolve";
@@ -58,7 +58,9 @@ export function secretValue(name: string, dir: string, machine: Machine, tty: bo
       `Объявить — skill_secrets: [${name}] в layers/tree/<организация>[/<проект>]/layer.yaml; в layers/global/layer.yaml — получат skills всех организаций`);
   }
   const secrets = loadSecrets();
-  if (!(name in secrets)) throw new Error(`секрет ${name} объявлен, но не задан в local/secrets.env конфигурации — впишите строку ${name}=<значение>`);
+  // Строки, которые не разобраны, — может быть, это он (номера строк, без текста; круг 12h)
+  const skipped = secretsProblems().filter((p) => p.skipped).map((p) => p.line);
+  if (!(name in secrets)) throw new Error(`секрет ${name} объявлен, но не задан в local/secrets.env конфигурации — впишите строку ${name}=<значение>${skipped.length ? `; в файле не разобраны строки ${skipped.join(", ")} — проверьте их (форма ИМЯ=значение)` : ""}`);
   if (tty && !show) throw new Error(`значение в терминал не выводится — отдайте его команде: miksy secret ${name} -- <команда> (в bash — и трубой: miksy secret ${name} | <команда>); показать на экране — miksy secret ${name} --show`);
   return secrets[name];
 }

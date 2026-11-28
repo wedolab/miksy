@@ -3,6 +3,9 @@
 
 export class UsageError extends Error {}
 
+// Код выхода двух шагов одной команды: ошибка (1, 2…) важнее конфликта (3), конфликт — успеха (0) (круг 12h)
+export const worstCode = (a: number, b: number) => { const rank = (c: number) => (c === 0 ? 0 : c === 3 ? 1 : 2); return rank(b) > rank(a) ? b : a; };
+
 interface Spec {
   valued?: string[]; // --name <значение> или --name=<значение>
   bool?: string[]; // --name

@@ -99,6 +99,9 @@ export function pickCopy(config: string, arg?: string): { copy: string | null; a
 
 const readTarget = (p: string) => readlinkSync(p).replace(/^\\\\\?\\/, "");
 const normLink = (s: string) => key(slash(s).replace(/^\/\/\?\//, "").replace(/\/+$/, ""));
+// Цели ссылок — один каталог на диске при разном написании (короткое имя 8.3, ссылка в пути): по настоящим путям обеих.
+// Не раскрылась хоть одна (битая ссылка) — нет: тогда решает сравнение строкой, как раньше (круг 12h)
+const sameReal = (a: string, b: string) => { try { return key(slash(realPath(a))) === key(slash(realPath(b))); } catch { return false; } };
 const isLinkAt = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
 
 // Что нужно на месте: для ссылки на Windows — цель как её запишет junction (относительная раскрыта от папки ссылки)
@@ -159,7 +162,8 @@ export function planRestore(copy: string, home: string): Plan {
         try { now = readTarget(t); } catch { /* ниже — «другая» */ }
         // Windows: относительная цель ссылки на месте — от её папки, как у той, что поставит restore (рецензия 10c-2, М6)
         const nowAbs = win && now && !win32.isAbsolute(now) ? win32.resolve(dirname(t), now) : now;
-        if (normLink(now) === normLink(wanted(item, t)) || normLink(nowAbs) === normLink(wanted(item, t)) || normLink(now) === normLink(item.link.to)) plan.same.push(item);
+        if (normLink(now) === normLink(wanted(item, t)) || normLink(nowAbs) === normLink(wanted(item, t)) || normLink(now) === normLink(item.link.to)
+          || (!!now && sameReal(resolve(dirname(t), nowAbs), resolve(dirname(t), wanted(item, t))))) plan.same.push(item);
         else plan.overwrite.push({ ...item, was: `ссылка → ${slash(now)}` });
       } else if (here?.isDirectory()) plan.blocked.push({ ...item, why: "на этом месте папка" });
       else if (here) plan.overwrite.push({ ...item, was: "файл" });

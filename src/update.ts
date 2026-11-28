@@ -4,6 +4,7 @@
 // объяснением). Шаги после обновления выполняет уже новый код (новый процесс Bun: update --finish)
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { worstCode } from "./args";
 import type { Ask } from "./ask";
 import { entriesBetween, entryText, hasSection, isEmpty, parseChangelog, type Entry } from "./changelog";
 import { doctor } from "./doctor";
@@ -125,8 +126,8 @@ export function finishUpdate(o: { from: string; ask: Ask | null; run: Run; log?:
   let code = 0;
   for (const args of [["--global"], ["--all"]]) {
     log(`\n$ miksy sync ${args.join(" ")}`);
-    try { code = Math.max(code, o.run("sync", args, { ask: o.ask })); }
-    catch (e) { log((e as Error).message); code = Math.max(code, 1); }
+    try { code = worstCode(code, o.run("sync", args, { ask: o.ask })); }
+    catch (e) { log((e as Error).message); code = worstCode(code, 1); }
   }
   return code;
 }

@@ -10,7 +10,7 @@ import { cacheGit, gitCaching } from "./git";
 import { agentNote, decisionTitle, dialogTitle, askTrust, dialogOwn, dialogPrint, ownApprovals, executableSettings, ownFiles, type PendingTrust, pendingText, renewDecision, saveDecision, type TrustAgent, trustedByMiksy, trustMark, trustState, folderId, isReplaced } from "./trust";
 import { blocksOf as blocksWithMachine, ensureMachineId, machineId, machineUnknown, noteMachine, noteSkipped, resetSkipped, restoreSkipped, skippedReason } from "./machineid";
 import { backup, backupRel, KEEP_RUNS, runDir } from "./backup";
-import { parseArgs, UsageError } from "./args";
+import { parseArgs, UsageError, worstCode } from "./args";
 import { adoptMcp, adoptSkill, elsewhereText, fromNative, layerDir, mcpYaml } from "./adopt";
 import { doctor } from "./doctor";
 import { foreignMcp, foreignSkills, ownMcpOf } from "./foreign";
@@ -18,7 +18,7 @@ import { expandPath, outsideRepoAdvice, projectRootText, repoAbove, setup, unsaf
 import { type Ask, terminalAsk } from "./ask";
 import { formatResolved } from "./explain";
 import { skillSecretCopies } from "./skillfiles";
-import { allLayerMcp, checkTree, closeGate, ConfigError, configErrorText, configScan, containsProjects, ENGINE, serviceDir, findProject, type Project, ignoredLayerParts, ignoredText, LAYER_PARTS, layerSecrets, SKILL_SECRETS_ADVICE, ledgerRoots, listProjects, loadMachine, loadLayer, loadMap, loadSecrets, configRoot, openGate, OTHER_ERRORS, parseRoots, parseYaml, rootMemoryKey, swapGate, UNKNOWN_KEYS, WIDE_SKILL_SECRETS, wideSkillSecrets } from "./load";
+import { allLayerMcp, checkTree, closeGate, ConfigError, configErrorText, configScan, containsProjects, ENGINE, serviceDir, findProject, type Project, ignoredLayerParts, ignoredText, LAYER_PARTS, layerSecrets, SKILL_SECRETS_ADVICE, ledgerRoots, listProjects, loadMachine, loadLayer, loadMap, loadSecrets, secretsProblems, envProblemText, configRoot, openGate, OTHER_ERRORS, parseRoots, parseYaml, rootMemoryKey, swapGate, UNKNOWN_KEYS, WIDE_SKILL_SECRETS, wideSkillSecrets } from "./load";
 import { downgrade } from "./downgrade";
 import { finishUpdate, update } from "./update";
 import { runRestore } from "./restore";
@@ -190,9 +190,17 @@ let runSecrets = new Map<string, string[]>();
 let secretsDone = new Set<string>();
 // Каталог секретов — ссылка на открытую или битую папку: причина отказа (один раз за запуск; null — писать можно)
 let secretsDirRefusal: string | null | undefined;
-// Цели этого запуска с ошибкой: пропущены целиком (ничего не записано) или записаны частично — в итоге отдельно от
-// конфликтов (выпуск 0.2.3, A6)
-let runFailed = { skipped: 0, partial: 0 };
+// Ошибки этого запуска: цели пропущены целиком (ничего не записано) или записаны частично, файлы не изменены из-за сбоя
+// среды (git, ОС), доверие не записано — в итоге отдельно от конфликтов (выпуск 0.2.3, A6). Есть хоть одна — код 1,
+// а не 3 (круг 12h)
+type RunFailed = { skipped: number; partial: number; files?: number; trust?: number };
+let runFailed: Required<RunFailed> = { skipped: 0, partial: 0, files: 0, trust: 0 };
+const runHadErrors = () => runFailed.skipped + runFailed.partial + runFailed.files + runFailed.trust > 0;
+// Конфликты списка действий; действия-ошибки (сбой среды) — в счёт ошибок запуска
+function tally(list: Action[]): number {
+  runFailed.files += list.filter((a) => a.kind === "conflict" && a.failure).length;
+  return list.filter((a) => a.kind === "conflict" && !a.failure).length;
+}
 let writtenMerges: { state: TargetState; actions: Action[]; agent: string }[] = [];
 let deliveredSkills = new Map<string, string[]>();
 // Доверие ждёт решения пользователя (исполняемые настройки агента): разбор в конце sync
@@ -214,7 +222,7 @@ function resetRun() {
   runSecrets = new Map();
   secretsDone = new Set();
   secretsDirRefusal = undefined;
-  runFailed = { skipped: 0, partial: 0 };
+  runFailed = { skipped: 0, partial: 0, files: 0, trust: 0 };
   writtenMerges = [];
   deliveredSkills = new Map();
   pendingTrust = new Map();
@@ -267,7 +275,7 @@ function unionServers(a: Record<string, string[]> = {}, b: Record<string, string
   return out;
 }
 
-// Один проход sync/clean для одной цели. Возвращает число конфликтов
+// Один проход sync/clean для одной цели. Возвращает число конфликтов; ошибки — в runFailed (круг 12h)
 function runTarget(
   cmd: "sync" | "clean",
   adapter: Adapter,
@@ -329,10 +337,12 @@ function runTarget(
     // Тихая запись exclude (переход на блок с меткой, уборка блока без метки) в выводе не видна; --dry-run её не делает
     if ("dry-run" in flags) actions = actions.filter((a) => !(a.kind === "exclude" && a.quiet));
   } catch (e) {
-    // Ошибка одной цели (битая ссылка, нет доступа) — её конфликт, остальные цели обрабатываются
-    console.log(`${t.title}\n  КОНФЛИКТ             ${(e as Error).message} — цель пропущена`);
+    // Ошибка одной цели (битая ссылка, нет доступа) — цель пропущена, остальные обрабатываются; это ошибка, а не
+    // конфликт: код 1 (круг 12h)
+    console.log(`${t.title}\n  ОШИБКА (${"dry-run" in flags ? "цель будет пропущена" : "цель пропущена"}): ${(e as Error).message}`);
     observe?.({ agent: adapter.id, title: t.title, scope: t.target.scope, actions: [], warnings: [], error: (e as Error).message });
-    return 1;
+    runFailed.skipped++;
+    return 0;
   }
   const p = result.trustPending;
   if (cmd === "sync" && p && !p.declined) pendingTrust.set(`${fold(pathKey(p.dir))}|${p.agent}`, { p, adapter, t });
@@ -354,7 +364,7 @@ function runTarget(
     if (secretsDirRefusal) {
       console.log(`${t.title}\n  ОШИБКА (${"dry-run" in flags ? "цель будет пропущена" : "цель пропущена"}): файлы секретов не записаны: ${secretsDirRefusal}`);
       runFailed.skipped++;
-      return 1;
+      return 0;
     }
   }
   const wanted = (result.secrets ?? []).filter((n) => !secretsDone.has(n));
@@ -444,7 +454,7 @@ function runTarget(
   if ("dry-run" in flags) {
     for (const n of wanted) secretsDone.add(n);
     deliveredSkills.set(targetKey(t), [...(deliveredSkills.get(targetKey(t)) ?? []), ...deliveredSkillNames(result, actions, t.target)]);
-    return conflicts;
+    return tally(actions);
   }
   // Файлы секретов — до конфигов агента: opencode с {file:} на ещё не созданный файл не стартует
   try {
@@ -456,13 +466,14 @@ function runTarget(
   } catch (e) {
     console.log(`  ОШИБКА (цель пропущена): файлы секретов не записаны: ${(e as Error).message}`);
     runFailed.skipped++;
-    return 1;
+    return 0;
   }
 
   let state: TargetState;
   let failed = 0;
+  let done: ReturnType<typeof applyPlanned> | null = null;
   try {
-    const done = applyPlanned(makePlan, prev, actions, (again) =>
+    done = applyPlanned(makePlan, prev, actions, (again) =>
       console.log("  файл изменился во время sync — план пересчитан:\n" + again.map(describe).join("\n")), made);
     state = done.state;
     deliveredSkills.set(targetKey(t), [...(deliveredSkills.get(targetKey(t)) ?? []), ...deliveredSkillNames(result, done.actions, t.target)]);
@@ -515,7 +526,8 @@ function runTarget(
   if (forget) markForgotten(manifest, id, adapter, whole, parts!.far);
   else if (!failed) unmark();
   saveManifest(manifest);
-  return conflicts + failed;
+  // Записанное частично — уже в счёте ошибок; конфликты и действия-ошибки — по итоговому плану
+  return tally(done?.actions ?? actions);
 }
 
 // clean недоступной папки, которой доверие ставил miksy: ответов на диске не прочитать — отметка «доверие ставил miksy»
@@ -529,7 +541,7 @@ function strandTrust(manifest: Manifest, id: string, adapter: Adapter, t: Target
 
 // Итог sync/clean о целях с ошибкой — по команде и режиму (выпуск 0.2.3, A6; круг 9b): --dry-run — будущее время, как в
 // строке цели («цель будет пропущена»); clean — «убрано», не «записано»
-export function failureSummary(cmd: string, dryRun: boolean, f: { skipped: number; partial: number }): string[] {
+export function failureSummary(cmd: string, dryRun: boolean, f: RunFailed): string[] {
   const out: string[] = [];
   const clean = cmd === "clean";
   if (f.skipped) out.push(dryRun
@@ -538,6 +550,8 @@ export function failureSummary(cmd: string, dryRun: boolean, f: { skipped: numbe
   if (f.partial) out.push(clean
     ? `Целей ${dryRun ? "будет убрано" : "убрано"} частично: ${f.partial} — ${dryRun ? "остановится" : "остановилось"} на ошибке (строки «ОШИБКА» выше); после исправления повторите miksy clean — он уберёт остальное.`
     : `Целей ${dryRun ? "будет записано" : "записано"} частично: ${f.partial} — запись ${dryRun ? "остановится" : "остановилась"} на ошибке (строки «ОШИБКА» выше); записанное до неё — в учёте, повтор после исправления допишет остальное.`);
+  // Место не изменено из-за сбоя git или ОС (круг 12h)
+  if (f.files) out.push(`Мест ${dryRun ? "не будет изменено" : "не изменено"} из-за ошибки: ${f.files} (строки «ОШИБКА» выше) — после исправления повторите miksy ${cmd}.`);
   return out;
 }
 
@@ -737,7 +751,7 @@ function applyTrust(adapter: Adapter, machine: Machine, t: TargetSpec, manifest:
   // «Да», а доверия после этого запуска не будет (круг 11r): сказать прямо и что делать. Причина — та же, что в
   // предупреждении sync («<агент>: нет доверия — …»); файлы цели в конфликте (не от miksy или изменены) — доверие
   // ставится по своим файлам, поэтому сначала их перезаписать: sync --force (бэкап будет). Код — как у sync с конфликтом
-  // null — доверие будет (или «да» не было): сказать нечего; иначе — число конфликтов (код 3)
+  // null — доверие будет (или «да» не было): сказать нечего; иначе — число конфликтов (код 3; ошибка записи — код 1)
   const notSet = (): number | null => {
     if (answer !== "yes" || ban || actions.some((a) => a.kind === "trust" && !a.remove)) return null;
     const why = r.result.warnings.filter((w) => w.startsWith(`${adapter.id}: нет доверия — `));
@@ -771,9 +785,10 @@ function applyTrust(adapter: Adapter, machine: Machine, t: TargetSpec, manifest:
     saveManifest(manifest);
   } catch (e) {
     console.log(`  ОШИБКА: ${(e as Error).message}`);
-    return 1;
+    runFailed.trust++;
+    return 0;
   }
-  return Math.max(actions.filter((a) => a.kind === "conflict").length, notSet() ?? 0);
+  return Math.max(tally(actions), notSet() ?? 0);
 }
 
 // Решение о доверии: в терминале — вопрос; answer — уже данный ответ (--confirm/--deny)
@@ -861,7 +876,7 @@ function syncProject(path: string | undefined, machine: Machine, out: boolean): 
 
 const tilde = (s: string) => (TILDE.test(s) ? slash(expandHome(s, homeDir())) : s);
 
-// Одна команда miksy: код выхода (0 — успех, 1 — проблемы doctor, 3 — конфликты). Ошибки — исключения
+// Одна команда miksy: код выхода (0 — успех, 1 — ошибка или проблемы doctor, 3 — только конфликты). Ошибки — исключения
 // (UsageError — код 2, Cancelled — отказ в подтверждении). io.ask — вопросы (по умолчанию — терминал,
 // если он есть); io.observe — план каждой цели sync/clean. Кеш git — на одну команду (если включён)
 export function runCommand(cmd: string, rest: string[], io: { ask?: Ask | null; observe?: (r: TargetReport) => void; hints?: boolean } = {}): number {
@@ -890,7 +905,7 @@ export function runCommand(cmd: string, rest: string[], io: { ask?: Ask | null; 
     const why = skippedReason();
     if (why) {
       console.log(`\n${why}: в проекты с git ${cmd === "doctor" ? "проверка не заглядывала" : "ничего не записано и ничего не убрано"} — повторите команду.`);
-      code = code || (cmd === "doctor" ? 1 : 3);
+      code = worstCode(code, 1);
     }
     return code;
   }
@@ -1155,7 +1170,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
           console.log(`--${k} ${v}: под этим номером учёт этой машины блоки не записывал${manifest.machine ? ` (его номер — ${manifest.machine})` : ""} — это номер другой машины, её блоки не трогаю. Прежний номер этой машины и команду подскажет miksy doctor.`);
           return 1;
         }
-        if (machineUnknown()) { noteSkipped(); return 3; }
+        if (machineUnknown()) { noteSkipped(); return 1; }
         if (k === "machine-other" && !("dry-run" in flags)) {
           // local/ перенесён с другого компьютера: номер X — той машины; учёт перестаёт считать его своим, блоки X не
           // трогаются; номер запоминается — ошибочный отказ отменяет --machine-was X
@@ -1181,6 +1196,8 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       // Ошибки формы в прочитанных файлах — отказ до записи целей (clean — без проверки)
       if (cmd === "sync") gateCheck(warn);
       else closeGate();
+      // Строки local/secrets.env не по форме: секрет из них не задан — сказать до записи, без текста строк (круг 12h)
+      if (cmd === "sync") for (const p of secretsProblems()) warn(envProblemText(p));
 
       // Своя замена встроенного skill miksy: одна строка, когда встроенный сменился с прошлого sync --global этой машины
       // (хеш — в учёте), а не на каждом sync (круг 11j). Замены нет — учёт не трогаем (sync без изменений оставляет его
@@ -1354,13 +1371,10 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
           ? "ВНИМАНИЕ: часть ключей пропала — файл перезаписан другим процессом (сессией агента?):\n" + lost.map((l) => "  " + l).join("\n")
           : "Проверка: все ключи на месте (если их позже перезапишет открытая сессия агента — покажет miksy doctor).");
       }
-      if (conflicts) {
-        // Каждая цель с ошибкой вернула 1 — это не конфликт: итог — правдой о каждом виде (выпуск 0.2.3, A6)
-        const real = conflicts - runFailed.skipped - runFailed.partial;
-        if (real > 0) console.log(`Конфликтов: ${real} — эти места не изменены.`);
-        for (const l of failureSummary(cmd, "dry-run" in flags, runFailed)) console.log(l);
-        code = 3;
-      }
+      // Итог — правдой о каждом виде (выпуск 0.2.3, A6): конфликты — код 3, ошибка — код 1, и при конфликтах тоже (круг 12h)
+      if (conflicts) console.log(`Конфликтов: ${conflicts} — эти места не изменены.`);
+      for (const l of failureSummary(cmd, "dry-run" in flags, runFailed)) console.log(l);
+      code = runHadErrors() ? 1 : conflicts ? 3 : 0;
       break;
     }
 
@@ -1496,7 +1510,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
         break;
       }
       const conflicts = decideTrust(list, machine, manifest, answer);
-      if (conflicts) code = 3;
+      code = runHadErrors() ? 1 : conflicts ? 3 : 0;
       break;
     }
 
@@ -1611,7 +1625,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       code = command("sync", { global: "" }, []);
       console.log("");
       resetRun();
-      code = Math.max(code, command("sync", { all: "" }, []));
+      code = worstCode(code, command("sync", { all: "" }, []));
       break;
     }
     case "root": {
@@ -1750,7 +1764,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       if (!("dry-run" in flags) && dirs.length && rootExists(gone) && dirs.some((d) => existsSync(join(d, ".git"))) && machineUnknown()) {
         noteSkipped();
         console.log(`Корень ${gone.path} не убран: в его проектах с git нельзя определить, что записала эта машина.`);
-        code = 3;
+        code = 1;
         break;
       }
       console.log(`Убрать корень ${rootText(gone)} из local/machine.yaml (workspace)`);
@@ -1810,7 +1824,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
             for (const d of dirs) {
               console.log("");
               resetRun();
-              code = Math.max(code, command("clean", { forget: "" }, [d]));
+              code = worstCode(code, command("clean", { forget: "" }, [d]));
             }
           } finally { regainRoot = null; }
           cleaned = true;
@@ -1833,7 +1847,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
             for (const d of dirs) {
               console.log("");
               resetRun();
-              code = Math.max(code, command("clean", {}, [d]));
+              code = worstCode(code, command("clean", {}, [d]));
             }
           } finally { removingRoot = null; }
           cleaned = true;

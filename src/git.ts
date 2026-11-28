@@ -3,7 +3,14 @@
 import { existsSync, lstatSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-export class GitError extends Error {}
+export class GitError extends Error {
+  // Каталог, в котором git отказал, и текст без него: строка о файле в этом каталоге не повторяет путь (круг 12h)
+  constructor(message: string, readonly dir?: string, readonly short?: string) { super(message); }
+}
+// Сбой команды git в каталоге: «git <команда> в <каталог>: <причина>»
+const failIn = (cmd: string, dir: string, why: string) => new GitError(`git ${cmd} в ${slash(dir)}: ${why}`, slash(dir), `(${cmd}): ${why}`);
+// «Сбой git» для строки о файле path: каталог, в котором лежит файл, не повторяется (он уже в пути файла)
+export const gitText = (e: unknown, path: string) => (e instanceof GitError && e.dir && e.short && inside(path, e.dir) ? `сбой git ${e.short}` : `сбой git: ${(e as Error).message}`);
 
 import { canonical, fold, inside, slash } from "./paths";
 
@@ -111,10 +118,10 @@ export function repoOf(dir: string): string | null {
   const r = run(d, ["rev-parse", "--show-toplevel"], true);
   let top: string | null | GitError;
   // Код 0 без пути (и после повтора) — сбой, а не «корень = текущий каталог» (canonical("") — это cwd; круг 10d-6)
-  if (r.code === 0 && !r.out.trim()) top = new GitError(`git rev-parse в ${slash(d)}: git ничего не ответил (код 0)`);
+  if (r.code === 0 && !r.out.trim()) top = failIn("rev-parse", d, "git ничего не ответил (код 0)");
   else if (r.code === 0) top = canonical(r.out.trim());
   else if (/not a git repository/i.test(r.err)) top = null;
-  else top = new GitError(`git rev-parse в ${slash(d)}: ${gitWhy(r.err, r.code)}`);
+  else top = failIn("rev-parse", d, gitWhy(r.err, r.code));
   if (cache) {
     cache.repo.set(key, top);
     // Каталоги между d и корнем репо дают тот же ответ: git ищет ближайший .git вверх, и между d и
@@ -141,7 +148,7 @@ function indexOf(dir: string): Index {
   if (hit) return hit;
   const r = run(dir, ["ls-files", "-s", "-z"]);
   if (r.code !== 0) {
-    const e = new GitError(`git ls-files в ${slash(dir)}: ${gitWhy(r.err, r.code)}`);
+    const e = failIn("ls-files", dir, gitWhy(r.err, r.code));
     cache!.index.set(key, e);
     throw e;
   }
@@ -191,7 +198,7 @@ export function trackedPaths(dir: string, paths: string[]): string[] {
     });
   }
   const r = run(dir, ["ls-files", "-s", "-z", "--", ...paths.map((p) => `:(icase,literal)${slash(p)}`)]);
-  if (r.code !== 0) throw new GitError(`git ls-files в ${slash(dir)}: ${gitWhy(r.err, r.code)}`);
+  if (r.code !== 0) throw failIn("ls-files", dir, gitWhy(r.err, r.code));
   const listed = r.out.split("\0").filter(Boolean).map((p) => p.slice(p.indexOf("\t") + 1));
   return paths.filter((p) => {
     const q = slash(p);

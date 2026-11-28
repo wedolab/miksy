@@ -235,14 +235,14 @@ describe("10z-4: нынешний номер этой машины в --machine-
 describe("10z-2: сбой получения номера компьютера", () => {
   const failing: HardwareSource = { platform: "win32", run: () => null, read: () => null };
 
-  test("10z-3: root remove с согласием при сбое — корень не убирается (machine.yaml, файлы и учёт на месте), код 3, одна строка «повторите»", () => {
+  test("10z-3: root remove с согласием при сбое — корень не убирается (machine.yaml, файлы и учёт на месте), код 1 (ошибка, круг 12h), одна строка «повторите»", () => {
     const { A, cloud, app } = twoMachines();
     expectCode(A.run(["sync", "--all", "--yes"]), 0);
     const yaml = read(`${A.config}/local/machine.yaml`), files = snap(app), ledger = read(`${A.config}/local/state/manifest.json`);
     try {
       setHardwareSource(failing);
       const r = inProcess(A, ["root", "remove", cloud], A.dir, [true]);
-      expect(r.code).toBe(3);
+      expect(r.code).toBe(1);
       expect(r.out).toContain(`Корень ${cloud} не убран`);
       expect(r.out.match(/повторите команду/g)?.length).toBe(1);
       expect(r.questions).toEqual([]);
@@ -263,7 +263,7 @@ describe("10z-2: сбой получения номера компьютера",
     try {
       setHardwareSource(failing);
       const r = inProcess(A, ["sync", "--all", "--yes"], A.dir);
-      expect(r.code).toBe(3);
+      expect(r.code).toBe(1);
       expect(r.out).not.toContain("перенесён");
       expect(r.out).toContain("номер машины не получен");
       expect(read(`${A.config}/local/state/manifest.json`)).toContain("/Acme/app\"");
@@ -276,7 +276,7 @@ describe("10z-2: сбой получения номера компьютера",
     try {
       setHardwareSource(failing);
       const s = inProcess(A, ["sync", app], A.dir);
-      expect(s.code).toBe(3);
+      expect(s.code).toBe(1);
       expect(s.out.match(/номер машины не получен/g)?.length).toBe(1);
       expect(s.out).toContain("в проекты с git ничего не записано и ничего не убрано — повторите команду");
       expect(existsSync(`${app}/CLAUDE.local.md`)).toBe(false);
@@ -287,7 +287,7 @@ describe("10z-2: сбой получения номера компьютера",
       const before = snap(app), ex = exclude(app);
       setHardwareSource(failing);
       const c = inProcess(A, ["clean", app], A.dir);
-      expect(c.code).toBe(3);
+      expect(c.code).toBe(1);
       expect(snap(app)).toEqual(before);
       expect(exclude(app)).toBe(ex);
       const d = inProcess(A, ["doctor"], A.dir);
@@ -304,7 +304,7 @@ describe("10z-2: сбой получения номера компьютера",
     expectCode(A.run(["sync", app]), 0);
     writeFileSync(`${A.config}/local/state/machine-salt`, "испорчено\n");
     const s = A.run(["sync", app]);
-    expect(s.code).toBe(3);
+    expect(s.code).toBe(1);
     expect(s.out).toContain("machine-salt испорчен");
     expect(read(`${A.config}/local/state/machine-salt`)).toBe("испорчено\n");
     rmSync(`${A.config}/local/state/machine-salt`);

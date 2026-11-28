@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Adapter } from "./adapter";
 import { type Action, plan, verifyMerges } from "./apply";
-import { allLayerMcp, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, type WalkCut } from "./load";
+import { allLayerMcp, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, secretsProblems, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, type WalkCut } from "./load";
 import { machineRoots, rootText } from "./roots";
 import { engineVersion, newerLedger, oldBun } from "./version";
 import { splitInstructions } from "./instructions";
@@ -386,6 +386,9 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   section("Файлы skills не доставлены", "ссылка ведёт за пределы слоёв конфигурации, никуда или на файл секретов вне skill; положите в skill сам файл (папку) или уберите ссылку", skillLinks);
   section("Секрет нельзя доставить", "сервер пропущен; исправьте значение в local/secrets.env или определение в слое", undeliverable);
   section("Пустые значения секретов", "сервер получит пустое значение; задайте его в local/secrets.env", emptySecrets);
+  // Строки local/secrets.env не по форме (круг 12h): номер и причина, без текста строки — в ней может быть секрет
+  const envLines = secretsProblems().map((p) => ({ agent: "—", target: `строка ${p.line}`, detail: `${p.why} — ${p.skipped ? "секрет из неё не задан" : "значение взято как есть, вместе с кавычкой"}` }));
+  section("Строки local/secrets.env не по форме", "исправьте их: ИМЯ=значение, имя — латинские буквы, цифры и «_»", envLines);
   // Команда miksy: старый вид — всегда; нет её — когда ею запускаются MCP-серверы проектов (src/shim.ts)
   const shim = shimNotes(machine.home, machine.os, portableUsed, { agents: adapters.filter((x) => x.projectMcp === "portable").map((x) => agentTitle(x.id)) });
   const shimProblems = shim.problems.map((detail) => ({ agent: "—", target: "", detail }));
@@ -404,7 +407,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const problems = Number(!!manifestError) + blocked.length + permissions.length + unsynced.length + forgottenNow.length + renumbered.files.length + stale.length + vanished.length + team.length + manual.length + lost.length + orphans.length + typos.length + naked.length + nakedSkills.length + missing.size
     + values.length + secretProblems.length + undeliverable.length + skillLinks.length + groupBelow.length + former.length + badGroups.length + pendingTrust.length
     + emptySecrets.length + strayOff.length + missingExe.length + shimProblems.length + clashes.length + rooted.length + rootedMain.length + twins.length
-    + shapeErrors.length;
+    + shapeErrors.length + envLines.length;
   out.push(problems ? `Проблем: ${problems}.` : "Всё синхронизировано.");
   // Старый Bun — предупреждение, не проблема: код выхода doctor от него не меняется (круг 10f)
   const bun = oldBun(bunVersion);

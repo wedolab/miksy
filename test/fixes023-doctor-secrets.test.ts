@@ -31,7 +31,7 @@ function world(link: boolean) {
 
 test("A7: ссылка local/secrets на открытую папку — в doctor одна строка о ней", () => {
   const w = world(true);
-  expectCodeIn(w.run(["sync", "--global"]), [0, 3]);
+  expectCodeIn(w.run(["sync", "--global"]), [0, 1]);
   if (win) icacls(w.vault.replaceAll("/", "\\"), "/grant", "*S-1-1-0:(OI)(CI)(R)"); else Bun.spawnSync(["chmod", "755", w.vault]);
   const doc = w.run(["doctor"]);
   const lines = doc.out.split("\n").filter((l) => l.includes(`${w.config}/local/secrets →`) || l.includes(`${w.config}/local/secrets:`));

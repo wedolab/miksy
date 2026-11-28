@@ -5,7 +5,7 @@ export { ADAPTERS };
 import type { Adapter, RenderedFile, RenderResult, Target } from "./adapter";
 import { createLauncher, stableBun } from "./launch";
 import { existsSync } from "node:fs";
-import { canonical, fold, inside, pathKey, quoteArg, sameKey, samePath, slash, driveRoot, trimSlash } from "./paths";
+import { canonical, fold, inside, pathKey, quoteArg, sameFolded, sameKey, samePath, slash, driveRoot, trimSlash } from "./paths";
 import { dirname, join, relative, resolve } from "node:path";
 import { agentId } from "./agentid";
 import { clashText, dirsOf, locate, machineRoots, nestedText, outerRoot, type Root, rootExists, rootKey, rootText, treeAbove, treeClashes, treeJoin, treeOf } from "./roots";
@@ -687,7 +687,7 @@ export function vanishedTarget(path: string, manifest: Manifest, machine: Machin
   });
   // И отметки «проект забыт»: после «забыть» записей учёта по папке нет, а clean --agent <имя> агента вне agents по
   // отметке убирает его файлы — и когда папка уже вне workspace (рецензия 7c A, п. 1)
-  const id = [...Object.keys(manifest.targets), ...Object.keys(manifest.forgotten ?? {})].find((id) => [typed, ...via].includes(fold(id.slice(id.indexOf("|") + 1))));
+  const id = [...Object.keys(manifest.targets), ...Object.keys(manifest.forgotten ?? {})].find((id) => [typed, ...via].some((p) => sameFolded(p, id.slice(id.indexOf("|") + 1))));
   if (!id) return null;
   const key = id.slice(id.indexOf("|") + 1);
   return formerTarget({ dir: key, rel: treeOf(key, machineRoots(machine)) });
