@@ -6,6 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { CLI, cliFixture, expectCode, put, said } from "./helpers";
+import { acquireLock, releaseLock, runlockSys } from "../src/runlock";
 
 const win = process.platform === "win32";
 const lockOf = (f: { config: string }) => `${f.config}/local/state/miksy.lock`;
@@ -60,8 +61,10 @@ describe("12l: чужой замок", () => {
       const waiting = Bun.spawn([process.execPath, CLI, "sync", "--global"], { cwd: f.dir, env: { ...process.env, MIKSY_CONFIG: f.config, HOME: f.home, USERPROFILE: f.home, MIKSY_LOCK_WAIT_MS: "20000" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
       await Bun.sleep(1500);
       Bun.spawnSync([process.execPath, "-e", `require("fs").unlinkSync(${JSON.stringify(lockOf(f))})`]);
-      expect(await waiting.exited).toBe(0);
-      expect(await new Response(waiting.stdout).text()).toContain("жду, пока он закончит");
+      const code = await waiting.exited;
+      const out = await new Response(waiting.stdout).text(), err = await new Response(waiting.stderr).text();
+      expect(code, `код ${code}\n--- stdout\n${out}\n--- stderr\n${err}`).toBe(0);
+      expect(out).toContain("жду, пока он закончит");
       expect(existsSync(`${f.home}/.claude/CLAUDE.md`)).toBe(true);
     } finally { holder.kill(); }
   }, 120000);
@@ -148,4 +151,40 @@ describe("12l: вложенные и читающие", () => {
     expect(r.out).not.toContain("miksy уже работает");
     expect(existsSync(lockOf(f))).toBe(false);
   }, 120000);
+});
+
+describe("12l: замок освобождается в момент попытки (Windows, CI)", () => {
+  // На Windows удаляемый файл, который ещё открыт (чтение другим miksy, антивирус), «ожидает удаления»: создание даёт
+  // EPERM/EACCES/EBUSY, а не EEXIST. Это «освобождается» — пауза и повтор; на macOS и Linux такая ошибка — настоящая
+  test("создание замка дало EPERM несколько раз: Windows — повтор и замок взят; macOS/Linux — ошибка сразу", () => {
+    const f = cliFixture();
+    const real = runlockSys.create;
+    let failures = 3;
+    runlockSys.create = (p: string) => {
+      if (failures-- > 0) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+      return real(p);
+    };
+    try {
+      if (win) {
+        acquireLock("sync --global", { config: f.config, waitMs: 5000, log: () => {} });
+        expect(JSON.parse(readFileSync(lockOf(f), "utf8")).pid).toBe(process.pid);
+        releaseLock();
+        expect(existsSync(lockOf(f))).toBe(false);
+      } else expect(() => acquireLock("sync --global", { config: f.config, waitMs: 5000, log: () => {} })).toThrow("operation not permitted");
+    } finally { runlockSys.create = real; releaseLock(); }
+  });
+
+  test("два процесса берут и отпускают замок наперегонки (2 с): ни одной ошибки", async () => {
+    const f = cliFixture();
+    const runlock = JSON.stringify(join(import.meta.dir, "..", "src", "runlock.ts"));
+    const body = (who: string) => `import { acquireLock, releaseLock } from ${runlock};
+const end = Date.now() + 2000; let n = 0, err = 0, last = "";
+while (Date.now() < end) { try { acquireLock("${who}", { config: ${JSON.stringify(f.config)}, waitMs: 20000, log: () => {} }); releaseLock(); n++; } catch (e) { err++; last = String(e); } }
+console.log(JSON.stringify({ n, err, last }));`;
+    const ps = ["a", "b"].map((who) => { writeFileSync(`${f.dir}/${who}.ts`, body(who)); return Bun.spawn([process.execPath, `${f.dir}/${who}.ts`], { stdout: "pipe", stderr: "pipe" }); });
+    const res = await Promise.all(ps.map(async (p) => { await p.exited; return JSON.parse((await new Response(p.stdout).text()).trim() || "{\"err\":-1}"); }));
+    expect(res.map((r) => r.err), JSON.stringify(res)).toEqual([0, 0]);
+    expect(res.every((r) => r.n > 0)).toBe(true);
+    expect(existsSync(lockOf(f))).toBe(false);
+  }, 60000);
 });

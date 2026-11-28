@@ -30,6 +30,8 @@ export const runlockSys = {
     return r.exitCode === 0 ? r.stdout.toString().trim() || null : null;
   },
   sleep: (ms: number) => Bun.sleepSync(ms),
+  // Создание файла замка «только если нет» (подмена — для тестов)
+  create: (path: string) => openSync(path, "wx", 0o600),
 };
 
 let held: { path: string; token: string } | null = null;
@@ -87,17 +89,25 @@ export function acquireLock(command: string, o: { waitMs?: number; log?: (s: str
   let alive = true;
   for (;;) {
     try {
-      const fd = openSync(path, "wx", 0o600);
+      const fd = runlockSys.create(path);
       try { writeSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), command, started: new Date().toISOString(), token } satisfies Holder)); }
       finally { closeSync(fd); }
       held = { path, token };
       process.once("exit", releaseLock);
       return;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      const code = (e as NodeJS.ErrnoException).code;
+      // Windows: держатель только что удалил замок, а файл ещё открыт (чтение другим miksy, антивирус) — «удаление
+      // ожидается», и создание даёт EPERM/EACCES/EBUSY, а не EEXIST: освобождается — пауза и повтор до срока (круг 12l, CI)
+      if (process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY") && Date.now() < deadline) {
+        runlockSys.sleep(50);
+        continue;
+      }
+      if (code !== "EEXIST") throw e;
     }
     const h = readHolder(path);
-    if (h === null) continue; // отпустили между попыткой и чтением
+    // Отпустили между попыткой и чтением (или файл ещё удаляется) — короткая пауза, без кручения впустую
+    if (h === null) { runlockSys.sleep(50); continue; }
     // Часть того же запуска (update → update --finish): метка совпала — замок уже наш
     if (h !== "broken" && process.env.MIKSY_LOCK && h.token === process.env.MIKSY_LOCK) return;
     // Жив ли держатель — при первой встрече и дальше раз в 2 с (tasklist/ps — только когда замок есть)
