@@ -319,6 +319,22 @@ describe("шаги после обновления (update --finish)", () => {
     expect(out.join("\n")).toContain("Записывать агентам нечего");
   }, 120000);
 
+  // Круг 12j: ошибка безопасной части setup не теряется — код update не 0, даже когда записывать агентам нечего
+  test("setup внутри update упал — код update 1", () => {
+    const r = repos();
+    // BUN_INSTALL — файл, а не папка: команду miksy не положить
+    put(`${r.dir}/not-a-dir`, "x");
+    Object.assign(process.env, { MIKSY_CONFIG: r.f.config, HOME: r.f.home, USERPROFILE: r.f.home, BUN_INSTALL: `${r.dir}/not-a-dir` });
+    const out: string[] = [];
+    const orig = console.log;
+    console.log = (...a: unknown[]) => { out.push(a.map(String).join(" ")); };
+    let code: number;
+    try { code = finishUpdate({ from: "0.1.0", ask: null, run: runCommand, engine: r.user, log: (s = "") => out.push(s) }); }
+    finally { console.log = orig; }
+    expect(out.join("\n"), out.join("\n")).toContain("Ошибка setup:");
+    expect(code).toBe(1);
+  }, 120000);
+
   // Круг 10i: агент в PATH вне agents (новый или убранный пользователем). Поддельная команда codex — первой в PATH
   test("агент вне agents: без терминала — подсказка, machine.yaml не тронут; в терминале — вопрос, «да» — дописан", () => {
     const r = repos();
@@ -335,7 +351,7 @@ describe("шаги после обновления (update --finish)", () => {
     const asked: string[] = [];
     try {
       expect(finishUpdate({ from: "0.1.0", ask: null, run: runCommand, engine: r.user, log: (s = "") => out.push(s) })).toBe(0);
-      expect(out.join("\n"), out.join("\n")).toMatch(/• найден[^\n]* codex[^\n]* в agents \(local\/machine\.yaml\) — miksy (его|их) не настраивает\. Подключить: miksy setup в терминале/);
+      expect(out.join("\n"), out.join("\n")).toMatch(/• найден[^\n]* codex[^\n]* в agents \(local\/machine\.yaml\) — miksy (его|их) не настраивает\. Подключить: [^\n]*miksy agent add codex/);
       expect(readFileSync(machine, "utf8")).toBe(before);
       const tty: Ask = {
         yes: (q, def = false) => { asked.push(q); return q.startsWith("Найден агент codex") ? true : q.startsWith("Найден агент ") ? false : def; },

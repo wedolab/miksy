@@ -8,6 +8,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSy
 import { canonical, driveRoot, homeDir, inside, quoteArg, samePath, slash, expandHome, trimSlash } from "./paths";
 import { basename, delimiter, dirname, join, posix, relative, win32 } from "node:path";
 import { behindLink, closeOwn, ensurePrivateLocal, refuseBackupPath } from "./secretfiles";
+import { worstCode } from "./args";
 import { checkTree, containsProjects, currentOs, ENGINE, findConfig, hasConfig, LAYER_PARTS, loadMachine, loadMap, loadSecrets, orphanTreeDirs, parseYaml, rootAway, treeGroups } from "./load";
 import { locate, machineRoots, type Root, rootKey, suggestTree, treeAbove, treeJoin } from "./roots";
 import { agentId, detectAgents, notConnectedText } from "./agentid";
@@ -691,7 +692,7 @@ export function setup(o: SetupOptions): number {
   const detected = detectAgents(home, (c) => sys.which(c));
   const viaDir = detected.dirOnly.filter((d) => !known.includes(d.id)).filter((d) => {
     if (ask) return ask.yes(`${d.id}: команды нет в PATH, но есть ${d.dir} — настраивать этого агента (например, он у вас в редакторе)?`);
-    log(`• ${d.id}: команды нет в PATH, но есть ${d.dir} — пользуетесь им (например, через редактор)? Добавьте ${d.id} в agents в local/machine.yaml`);
+    log(`• ${d.id}: команды нет в PATH, но есть ${d.dir} — пользуетесь им (например, через редактор)? Подключить — miksy agent add ${d.id}`);
     return false;
   }).map((d) => d.id);
   const found = Object.keys(ADAPTERS).filter((id) => detected.inPath.includes(id) || viaDir.includes(id));
@@ -729,7 +730,7 @@ export function setup(o: SetupOptions): number {
   log(`Агенты: ${agents.length ? agents.join(", ") : `не найдено ни одного (${Object.values(ADAPTERS).map((x) => x.detect.commands[0]).join(", ")})`}${keptAgents || listedIds ? " (из текущего local/machine.yaml)" : ""}`);
   const absent = Object.keys(ADAPTERS).filter((a) => !agents.includes(a) && !known.includes(a) && !found.includes(a));
   if (ask && absent.length) log(`  не найдены: ${absent.join(", ")} — miksy их не ставит; как поставить — docs/install.md, «Установка агентов». Поставите — запустите setup снова`);
-  if (newAgents.length) log(`  найдены ещё: ${newAgents.join(", ")} — не добавлены; нужны — допишите в agents в local/machine.yaml`);
+  if (newAgents.length) log(`  найдены ещё: ${newAgents.join(", ")} — не добавлены; нужны — ${newAgents.map((a) => `miksy agent add ${a}`).join(", ")}`);
   if (kept && workspace !== kept) log(`  workspace меняется: было ${kept}`);
   if (mainTree && workspace && !inFile.length) log(`  раздел основного корня в дереве слоёв: layers/tree/${mainTree}`);
   for (const k of Object.keys(vars)) log(`${k}: задано`);
@@ -767,7 +768,7 @@ export function setup(o: SetupOptions): number {
     const agentAsk = ask ?? o.agentAsk ?? null;
     if (added.length && !agentAsk) log(`\n• ${notConnectedText(added)}`);
     else if (added.length && !line.test(text))
-      log(`\n• найдены агенты вне agents: ${added.join(", ")} — в local/machine.yaml agents записан не одной строкой; нужны — допишите их сами`);
+      log(`\n• найдены агенты вне agents: ${added.join(", ")} — в local/machine.yaml agents записан не одной строкой; нужны — ${added.map((a) => `miksy agent add ${a}`).join(", ")}`);
     else if (added.length) {
       let recorded = new Set<string>();
       try {
@@ -784,7 +785,7 @@ export function setup(o: SetupOptions): number {
         writeAtomic(machinePath, text.replace(line, `agents: [${[...listed!, ...yes].join(", ")}]`));
         log(`✓ в local/machine.yaml добавлены агенты: ${yes.join(", ")} — дальше: miksy sync --global и miksy sync --all`);
       }
-      if (no.length) log(`  не подключены: ${no.join(", ")} — miksy их не настраивает; передумаете — miksy setup ещё раз (спросит) или допишите в agents в local/machine.yaml`);
+      if (no.length) log(`  не подключены: ${no.join(", ")} — miksy их не настраивает; передумаете — ${no.map((a) => `miksy agent add ${a}`).join(", ")}`);
     } else if (ask) log(`✓ local/machine.yaml уже есть — не трогаю (переспросить workspace и агентов: setup --force)`);
     // Содержимое файла не печатается (круг 11p): workspace и агенты — из него же (строки выше), расхождения с найденным
     // (агенты вне agents, новые пути к программам) — отдельными строками
@@ -880,6 +881,11 @@ export function setup(o: SetupOptions): number {
     return 0;
   }
   const run = o.run;
+  // Код мастера — худший из его шагов записи (adopt, sync; круг 12j, правило 12h: ошибка 1 важнее конфликта 3). Отказ
+  // пользователя в вопросе (Cancelled) — не ошибка; doctor шага 10 — проверка, в код не входит
+  let worst = 0;
+  const ran = (code: number) => { worst = worstCode(worst, code); };
+  const failed = (e: unknown) => { if ((e as Error)?.name !== "Cancelled") worst = worstCode(worst, 1); };
 
   // 6. Ручные настройки агентов: добавки в обход слоёв → в конфигурацию (adopt); программы
   // перенесённых серверов — сразу, а не при следующем setup
@@ -898,7 +904,7 @@ export function setup(o: SetupOptions): number {
   if (wrote) log(`Перезапустите открытые сессии агентов — настройки читаются при старте. Проверка: откройте проект и
 спросите агента: «Процитируй первую строку раздела „## MCP“ в твоих инструкциях и вызови context7
 для „bun“». Ответ «MCP-серверы подключает miksy по слоям…» и найденная библиотека — всё работает.`);
-  return 0;
+  return worst;
 
   // ——— шаги ———
 
@@ -1101,15 +1107,15 @@ export function setup(o: SetupOptions): number {
       const level = levels[Number(c) - 1];
       const args = [...(it.dir ? [it.dir, it.name] : ["--global", it.name]), "--to", level];
       try {
-        run("adopt", args, { ask, hints: false });
+        ran(run("adopt", args, { ask, hints: false }));
         adopted = true;
       } catch (e) {
         const msg = (e as Error).message;
         if (/разные определения/.test(msg)) {
           log(`  ${msg}`);
           const agent = ask!.choose("Чьё определение взять?", it.agents.map((x) => ({ key: x, label: x })));
-          if (agent) try { run("adopt", [...args, "--agent", agent], { ask, hints: false }); adopted = true; } catch (e2) { log(`  ${(e2 as Error).message}`); }
-        } else log(`  ${msg}`);
+          if (agent) try { ran(run("adopt", [...args, "--agent", agent], { ask, hints: false })); adopted = true; } catch (e2) { log(`  ${(e2 as Error).message}`); failed(e2); }
+        } else { log(`  ${msg}`); failed(e); }
       }
     }
     if (adopted) programsStep(true);
@@ -1219,25 +1225,37 @@ export function setup(o: SetupOptions): number {
     // Отказ — без строки здесь: «позже: sync …» — одной строкой в итоге мастера (круг 11p)
     if (!ask!.yes("Записать настройки агентам сейчас?")) return false;
     const written: TargetReport[] = [];
+    // Код записи: конфликты «создан не miksy», которые ниже заменены (sync --force прошёл без ошибок, других конфликтов
+    // и ошибок не было), — уже не конфликты
+    const before = worst;
+    worst = 0;
     for (const args of [["--global"], ["--all"]]) {
       log(`\n$ miksy sync ${args.join(" ")}`);
-      try { run("sync", args, { ask, observe: (r) => written.push(r) }); }
-      catch (e) { log(`${(e as Error).message}`); }
+      try { ran(run("sync", args, { ask, observe: (r) => written.push(r) })); }
+      catch (e) { log(`${(e as Error).message}`); failed(e); }
     }
+    let synced = worst;
+    worst = before;
     // Чужие файлы на местах miksy: заменить — только по явному решению, оригинал сохраняется
     const forceable = written.filter((r) => r.actions.some((a) => a.kind === "conflict" && /создан не miksy/.test(a.why)));
     if (forceable.length) {
       log(`\nОстались конфликты «создан не miksy» (целей: ${forceable.length}):`);
       for (const r of forceable) for (const a of r.actions) if (a.kind === "conflict" && /создан не miksy/.test(a.why)) log(`  ${r.agent}  ${a.abs}`);
       log("  Если всё нужное из этих файлов уже в слоях, miksy заменит их своими. Оригиналы сохранятся в\n  local/backups/originals/ — miksy clean вернёт их на место.");
-      if (ask!.yes("Заменить эти файлы (sync --force для этих целей)?"))
+      if (ask!.yes("Заменить эти файлы (sync --force для этих целей)?")) {
+        const outer = worst;
+        worst = 0;
         for (const r of forceable) {
           const args = [r.scope === "global" ? "--global" : r.dir!, "--agent", r.agent, "--force"];
           log(`\n$ miksy sync ${args.join(" ")}`);
-          try { run("sync", args, { ask }); } catch (e) { log((e as Error).message); }
+          try { ran(run("sync", args, { ask })); } catch (e) { log((e as Error).message); failed(e); }
         }
-      else log("  Оставлено. Позже: miksy sync <цель> --agent <агент> --force");
+        const others = written.some((r) => r.error || r.actions.some((a) => a.kind === "conflict" && !/создан не miksy/.test(a.why)));
+        synced = synced === 3 && worst === 0 && !others ? 0 : worstCode(synced, worst);
+        worst = outer;
+      } else log("  Оставлено. Позже: miksy sync <цель> --agent <агент> --force");
     }
+    ran(synced);
     return true;
   }
 }

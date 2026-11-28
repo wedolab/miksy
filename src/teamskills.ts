@@ -25,6 +25,8 @@ export interface SkillCopy {
   description?: string;
   issues: string[]; // агент не найдёт или не поймёт skill
   warnings: string[]; // работает, но хрупко
+  // Рабочая копия отличается от последнего коммита, а доставляется коммит (круг 12j); у копий-ссылок — нет
+  uncommitted?: string;
 }
 
 export interface TeamSkill {
@@ -95,6 +97,25 @@ function trackedFiles(dir: string): Map<string, boolean> {
   return out;
 }
 
+// Файлы агентных каталогов, которые в рабочей копии или индексе отличаются от последнего коммита (пути от репо); один
+// запрос на репо за команду (круг 12j). git не ответил — пусто (пометок нет)
+function worktreeChanges(dir: string): Set<string> {
+  return gitMemo(`status|${dir}`, () => {
+    const r = gitSpawn(["--literal-pathspecs", "-C", dir, "status", "--porcelain=v1", "-z", "--untracked-files=no", "--", ...roots()], { readOnly: true });
+    const out = new Set<string>();
+    if (r.code !== 0) return out;
+    const parts = r.out.split("\0");
+    for (let i = 0; i < parts.length; i++) {
+      const e = parts[i];
+      if (e.length < 4) continue;
+      out.add(e.slice(3));
+      // Переименование и копия: следом — прежний путь
+      if (e[0] === "R" || e[0] === "C") i++;
+    }
+    return out;
+  });
+}
+
 // Один разбор на проект за команду CLI (gitMemo): его спрашивает каждый агент
 export const scanTeamSkills = (dir: string, readers: Record<AgentId, string[]>) =>
   gitMemo(`scan|${dir}|${JSON.stringify(readers)}`, () => scan(dir, readers));
@@ -143,11 +164,27 @@ function scan(
     if (cmd) commands.push({ path: file, location: cmd[1] });
   }
 
+  // Что получит агент — версия из последнего коммита (её доставляет sync: readCommitted). Текст SKILL.md — из коммита;
+  // рабочая копия отличается — пометка: один git status на репо (круг 12j). Копии-ссылки — по диску, как раньше
+  const plain = candidates.filter((c) => !c.symlink).map((c) => `${c.skillDir}/SKILL.md`);
+  const headSha = new Map((plain.length ? lsTree(dir, plain) ?? [] : []).filter((e) => e.type === "blob").map((e) => [e.path, e.sha]));
+  const headText = blobs(dir, [...headSha.values()]);
+  const changed = plain.length ? worktreeChanges(dir) : new Set<string>();
+  const CHANGED = "и не закоммичен — агентам, которым skill доставляет miksy, уходит версия из коммита; закоммитьте, чтобы доставить";
+
   for (const { skillDir, skillMd, symlink, broken, asFile } of candidates) {
     const loc = classify(skillDir, readers);
+    const md = `${skillDir}/SKILL.md`;
+    const committed = symlink ? undefined : headSha.get(md);
+    let uncommitted: string | undefined;
+    if (!symlink && !committed) uncommitted = "skill не закоммичен — miksy не доставит его агентам, пока не закоммитите (агенты, которые читают этот каталог сами, видят его уже сейчас)";
+    else if (!symlink) {
+      const mine = [...changed].filter((p) => p === skillDir || p.startsWith(skillDir + "/"));
+      if (mine.length) uncommitted = mine.includes(md) ? `SKILL.md изменён ${CHANGED}` : `файлы skill изменены ${CHANGED.replace("не закоммичен", "не закоммичены")}`;
+    }
     const issues: string[] = []; // агент skill не найдёт или не поймёт
     const warnings: string[] = []; // работает, но хрупко или неаккуратно
-    const text = existsSync(skillMd) ? readFileSync(skillMd, "utf8") : "";
+    const text = committed ? headText.get(committed)?.toString("utf8") ?? "" : existsSync(skillMd) ? readFileSync(skillMd, "utf8") : "";
     if (broken) issues.push(`битый симлинк → ${slash(broken)}`);
     else if (!text) issues.push("SKILL.md не найден");
     const fm = frontmatter(text);
@@ -177,6 +214,7 @@ function scan(
       description,
       issues,
       warnings,
+      ...(uncommitted && { uncommitted }),
     });
   }
 
@@ -438,6 +476,7 @@ export function formatTeamSkills(rel: string, r: ReturnType<typeof scanTeamSkill
       out.push(`    ${c === s.source ? "*" : " "} ${c.path}  [${c.hash}]`);
       for (const i of c.issues) out.push(`        ! ${i}`);
       for (const w of c.warnings) out.push(`        ~ ${w}`);
+      if (c.uncommitted) out.push(`        ~ ${c.uncommitted}`);
     }
   }
   if (r.commands.length) out.push(`  команды (.md, не skills): ${r.commands.map((c) => c.path).join(", ")}`);

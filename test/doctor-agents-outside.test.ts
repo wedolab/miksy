@@ -18,7 +18,7 @@ function withCodex<T>(dir: string, fn: () => T): T {
   try { return fn(); } finally { process.env[key] = saved; }
 }
 
-const line = /Найдены агенты вне agents \(local\/machine\.yaml\): ([^\n]*?) — miksy (его|их) не настраивает\. Подключить: miksy setup в терминале \(спросит\) или допишите (его|их) в agents в local\/machine\.yaml, затем miksy sync --global и miksy sync --all\. Убрали (его|их) сами — ничего делать не нужно/;
+const line = /Найдены агенты вне agents \(local\/machine\.yaml\): ([^\n]*?) — miksy (его|их) не настраивает\. Подключить: miksy agent add [^\n]*? \(допишет в agents и запишет настройки\) или miksy setup в терминале \(спросит\)\. Убрали (его|их) сами — ничего делать не нужно/;
 
 test("агент в PATH вне agents — строка в «Справочно», не проблема", () => {
   const f = cliFixture({ agents: ["claude"] });

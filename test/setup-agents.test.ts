@@ -93,7 +93,7 @@ describe("setup: какие агенты настраивать", () => {
     fakeCommand(bin, "claude");
     fakeCommand(bin, "codex");
     const out = inProcessSetup(f, (c) => (["claude", "codex"].includes(c) ? `${bin}/${c}` : null));
-    expect(out, out).toContain("• найден агент codex, его нет в agents (local/machine.yaml) — miksy его не настраивает. Подключить: miksy setup в терминале (спросит) или допишите его в agents в local/machine.yaml, затем miksy sync --global и miksy sync --all. Убрали его сами — ничего делать не нужно");
+    expect(out, out).toContain("• найден агент codex, его нет в agents (local/machine.yaml) — miksy его не настраивает. Подключить: miksy agent add codex (допишет в agents и запишет настройки) или miksy setup в терминале (спросит). Убрали его сами — ничего делать не нужно");
     expect(out, out).toContain("Агенты: claude (из текущего local/machine.yaml)");
     expect(out, out).not.toContain("добавлены агенты");
     expect(readFileSync(machine, "utf8")).toBe(before);
@@ -109,7 +109,7 @@ describe("setup: какие агенты настраивать", () => {
     const out = inProcessSetup(f, which, { agentAsk: agentAnswers({ codex: undefined, opencode: false }, asked) });
     expect(asked).toEqual([{ q: "Найден агент codex. Подключить?", def: true }, { q: "Найден агент opencode. Подключить?", def: true }]);
     expect(out, out).toContain("✓ в local/machine.yaml добавлены агенты: codex — дальше: miksy sync --global и miksy sync --all");
-    expect(out, out).toContain("  не подключены: opencode — miksy их не настраивает; передумаете — miksy setup ещё раз (спросит) или допишите в agents в local/machine.yaml");
+    expect(out, out).toContain("  не подключены: opencode — miksy их не настраивает; передумаете — miksy agent add opencode");
     expect(readFileSync(machine, "utf8")).toBe(before.replace(/^agents: .*$/m, "agents: [claude, codex]"));
     // Повторно: codex уже в agents — о нём не спрашивает, opencode — снова
     asked.length = 0;
@@ -145,7 +145,7 @@ describe("setup: какие агенты настраивать", () => {
     const machine = `${f.config}/local/machine.yaml`;
     const before = readFileSync(machine, "utf8");
     const out = inProcessSetup(f, (c) => (["claude", "codex", "opencode"].includes(c) ? `${f.dir}/bin/${c}` : null));
-    expect(out, out).toContain("• найдены агенты codex, opencode, их нет в agents (local/machine.yaml) — miksy их не настраивает. Подключить: miksy setup в терминале (спросит) или допишите их в agents");
+    expect(out, out).toContain("• найдены агенты codex, opencode, их нет в agents (local/machine.yaml) — miksy их не настраивает. Подключить: miksy agent add codex, miksy agent add opencode (допишет в agents и запишет настройки)");
     expect(readFileSync(machine, "utf8")).toBe(before);
   }, 60000);
 });

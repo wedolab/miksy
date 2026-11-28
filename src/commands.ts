@@ -31,7 +31,8 @@ import { builtinCopies, builtinCopyText, builtinHash } from "./builtin";
 import { CommandNotFound, placeSkillSecrets, runWithSecret, secretValue } from "./secretcmd";
 import { clashText, locate, machineRoots, nestedText, outerRoot, type Root, rootExists, rootKey, rootText, suggestTree, treeClashes, treeOf } from "./roots";
 import { type RootItem, rootItems, rewriteRoots } from "./rootfile";
-import { rewriteList } from "./machinefile";
+import { rewriteAgents, rewriteList } from "./machinefile";
+import { agentId, detectAgents } from "./agentid";
 import { files, plural } from "./plural";
 import { prepareSandbox, syncOut } from "./sync";
 import { applyMark, layerPath, markPlan, plainDirs, plainText, targetDir } from "./target";
@@ -114,6 +115,15 @@ export const USAGE = `miksy — раскладывает ваши правила
   miksy secret <ИМЯ>           значение — в stdout для трубы bash (miksy secret ИМЯ | <команда>);
                                в терминал — только с --show
 
+Агенты на этой машине
+  miksy agent                  какие агенты подключены (agents в local/machine.yaml), какие
+                               найдены на машине, но не подключены
+  miksy agent add <имя>        подключить агента: допишет его в agents и спросит, записать ли
+                               ему настройки сейчас (дом и все проекты)
+  miksy agent remove <имя>     отключить: уберёт всё, что miksy записал этому агенту, затем
+                               уберёт его из agents. --force — и файлы, правленные вручную (с
+                               копией). --dry-run — только показать, --yes — без вопроса
+
 MCP-серверы на этой машине
   miksy mcp off <имя>          сервер из слоёв на этой машине не нужен (например, его секрета
                                здесь нет и не будет): агенты не получат его или увидят пустым,
@@ -165,6 +175,8 @@ const NEW_TARGETS_LIMIT = 10;
 
 // Пользователь не подтвердил запись: ничего не записано (CLI — код 1)
 export class Cancelled extends Error {
+  // Имя — для мастера setup (src/setup.ts): отказ пользователя — не ошибка шага
+  override name = "Cancelled";
   constructor() { super("Отменено, ничего не записано."); }
 }
 
@@ -945,7 +957,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
   let code = 0;
   // Запись в local/backups отказана (ссылка с открытой или несуществующей целью) — пишущие команды останавливаются в
   // начале, до вопросов и записи; их --dry-run — та же строка и код 1 (выпуск 0.2.2, круг 8c, C10; рецензия A, п. 7)
-  if (["sync", "clean", "trust", "target", "adopt", "restore"].includes(cmd) || (cmd === "root" && ["add", "remove"].includes(positional[0])) || (cmd === "mcp" && positional.length === 2)) {
+  if (["sync", "clean", "trust", "target", "adopt", "restore"].includes(cmd) || (cmd === "root" && ["add", "remove"].includes(positional[0])) || (cmd === "mcp" && positional.length === 2) || (cmd === "agent" && positional.length === 2)) {
     const refuse = backupsRefusal();
     if (refuse) {
       if ("dry-run" in flags) { console.log(`Ошибка (запуск откажет): ${refuse}`); return 1; }
@@ -1642,6 +1654,112 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       console.log("");
       resetRun();
       code = worstCode(code, command("sync", { all: "" }, []));
+      break;
+    }
+    case "agent": {
+      // Подключить и отключить агента одной командой (круг 12j): agents в local/machine.yaml — правка строками
+      // (rewriteAgents); add — затем sync --global и sync --all этого агента, remove — сначала clean этого агента,
+      // потом строка из agents (при ошибке или конфликте clean агент остаётся подключённым)
+      const machine = loadMachine();
+      const file = join(configRoot(), "local", "machine.yaml");
+      const text = readFileSync(file, "utf8");
+      const raw = (parseYaml(text) as { agents?: unknown } | null)?.agents;
+      const listed = Array.isArray(raw) ? raw.map(String) : null;
+      const known = Object.keys(ADAPTERS);
+      const found = detectAgents(machine.home);
+      const onMachine = new Set([...found.inPath, ...found.dirOnly.map((d) => d.id)]);
+      const [verb, name] = positional;
+      if (verb === undefined) {
+        const on = listed ? [...new Set(listed.map(agentId))] : known;
+        console.log(listed ? `Подключены (agents в local/machine.yaml): ${on.join(", ") || "—"}` : `agents в local/machine.yaml не задан — подключены все: ${known.join(", ")}`);
+        const off = known.filter((a) => !on.includes(a));
+        const waiting = off.filter((a) => onMachine.has(a));
+        if (waiting.length) console.log(`Найдены на этой машине, не подключены: ${waiting.join(", ")} — подключить: ${waiting.map((a) => `miksy agent add ${a}`).join(", ")}`);
+        const absent = off.filter((a) => !onMachine.has(a));
+        if (absent.length) console.log(`Не подключены и на этой машине не найдены: ${absent.join(", ")}`);
+        console.log("\nПодключить — miksy agent add <имя>, отключить (убрать записанное ему) — miksy agent remove <имя>");
+        break;
+      }
+      const id = agentId(name);
+      if (!ADAPTERS[id]) throw new UsageError(`неизвестный агент «${name}»; есть: ${known.join(", ")}`);
+      const dry = "dry-run" in flags;
+      const was = listed?.filter((a) => agentId(a) === id) ?? [];
+      const yes = "yes" in flags;
+      if (verb === "add") {
+        if (!listed || was.length) {
+          console.log(!listed ? `${id} уже подключён: agents в local/machine.yaml не задан — подключены все. Ничего не меняю.`
+            : `${id} уже подключён${was.some((a) => a !== id) ? ` (записан в agents как ${was[0]} — miksy понимает оба имени)` : ""}. Ничего не меняю.`);
+          break;
+        }
+        if (!onMachine.has(id)) console.log(`предупреждение: ${id} на этой машине не найден (нет его команды в PATH и каталога настроек) — настройки запишутся, агент прочтёт их, когда появится`);
+        const items = [...listed, id];
+        const after = rewriteAgents(text, items);
+        console.log(`local/machine.yaml: agents [${listed.join(", ")}] → [${items.join(", ")}]`);
+        const syncs = `miksy sync --global --agent ${id} и miksy sync --all --agent ${id}`;
+        if (dry) {
+          console.log(`\nПлан записи настроек агенту ${id} (${syncs}):\n`);
+          resetRun();
+          code = command("sync", { global: "", agent: id, "dry-run": "" }, []);
+          console.log("");
+          resetRun();
+          code = worstCode(code, command("sync", { all: "", agent: id, "dry-run": "" }, []));
+          break;
+        }
+        backup(file);
+        writeAtomic(file, after);
+        console.log("✓ записано");
+        if (!yes && !ask) {
+          console.log(`Дальше: ${syncs} — записать ему настройки`);
+          break;
+        }
+        if (!yes && !ask!.yes(`Записать настройки агенту ${id} сейчас (${syncs})?`, true)) {
+          console.log(`Позже: ${syncs}`);
+          break;
+        }
+        console.log("");
+        resetRun();
+        code = command("sync", { global: "", agent: id }, []);
+        console.log("");
+        resetRun();
+        code = worstCode(code, command("sync", { all: "", agent: id, ...(yes && { yes: "" }) }, []));
+        break;
+      }
+      // remove: сначала убрать записанное агенту (clean), потом строку из agents
+      const { manifest } = loadManifestMoved(machine);
+      const recorded = [...Object.keys(manifest.targets), ...Object.keys(manifest.forgotten ?? {})].some((t) => agentId(t.slice(0, t.indexOf("|"))) === id);
+      const connected = !listed || was.length > 0;
+      if (!connected && !recorded) {
+        console.log(`${id} не подключён (его нет в agents в local/machine.yaml), и записанного им нет — убирать нечего.`);
+        break;
+      }
+      const rest = connected ? (listed ?? known).filter((a) => agentId(a) !== id) : listed!;
+      if (connected && !rest.length) throw new UsageError(`${id} — единственный агент в agents: без него список пуст, а пустой (не заданный) agents значит «все агенты». Отключить всех — miksy clean --global и miksy clean --all`);
+      if (connected) console.log(`local/machine.yaml: agents [${(listed ?? known).join(", ")}] → [${rest.join(", ")}]${listed ? "" : " (agents не был задан — подключены были все)"}`);
+      else console.log(`${id} уже не в agents (local/machine.yaml), но записанное им осталось — уберу его.`);
+      const force = "force" in flags ? { force: "" } : {};
+      console.log(`\nПлан: убрать записанное агенту ${id} (miksy clean --global --agent ${id} и miksy clean --all --agent ${id}):\n`);
+      resetRun();
+      let planned = command("clean", { global: "", agent: id, "dry-run": "", ...force }, []);
+      console.log("");
+      resetRun();
+      planned = worstCode(planned, command("clean", { all: "", agent: id, "dry-run": "", ...force }, []));
+      if (dry) { code = planned; break; }
+      confirm(`Убрать записанное miksy агенту ${id}${connected ? ` и отключить его (убрать из agents)` : ""}`, flags);
+      console.log("");
+      resetRun();
+      code = command("clean", { global: "", agent: id, ...force }, []);
+      console.log("");
+      resetRun();
+      code = worstCode(code, command("clean", { all: "", agent: id, ...force }, []));
+      if (code !== 0) {
+        console.log(`\n${id} остаётся подключённым${connected ? " (в agents)" : ""} — следующий sync снова запишет ему настройки. Чтобы убрать до конца: исправьте или уберите отмеченные выше файлы (строки «КОНФЛИКТ» и «ОШИБКА») и повторите miksy agent remove ${id}, или miksy agent remove ${id} --force (правленные вручную файлы тоже уберутся, бэкап будет).`);
+        break;
+      }
+      if (connected) {
+        backup(file);
+        writeAtomic(file, rewriteAgents(text, rest));
+        console.log(`\n✓ ${id} отключён: записанное ему убрано, в local/machine.yaml agents: [${rest.join(", ")}]`);
+      } else console.log(`\n✓ записанное агентом ${id} убрано`);
       break;
     }
     case "root": {

@@ -82,3 +82,17 @@ export function rewriteList(source: string, key: string, items: string[]): strin
     return after;
   });
 }
+
+// Новый текст machine.yaml: agents = items (miksy agent add/remove; круг 12j). Однострочный список «agents: [a, b]» —
+// правится в той же строке (как его дописывает мастер setup; комментарий после — на месте), иначе — rewriteList
+export function rewriteAgents(source: string, items: string[]): string {
+  const line = /^agents:[ \t]*\[[^\]\r\n]*\]([ \t]*#[^\r\n]*)?[ \t]*$/m;
+  const m = source.match(line);
+  if (!m || !items.length) return rewriteList(source, "agents", items);
+  const after = source.replace(line, `agents: [${items.join(", ")}]${m[1] ?? ""}`);
+  const before = (parseYaml(source.replace(/^﻿/, "")) ?? {}) as Record<string, unknown>;
+  const parsed = (parseYaml(after.replace(/^﻿/, "")) ?? {}) as Record<string, unknown>;
+  if (restOf(parsed, "agents") !== restOf(before, "agents") || !same(parsed.agents, items))
+    throw new Error("local/machine.yaml: agents не изменить строками — поправьте файл вручную");
+  return after;
+}

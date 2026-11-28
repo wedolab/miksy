@@ -76,6 +76,17 @@ export const COMMANDS: Record<string, Spec> = {
       if ("dry-run" in f && p.length !== 2) throw new UsageError("--dry-run — для miksy mcp off <имя> и miksy mcp on <имя>");
     },
   },
+  // agent [add|remove <имя>]: подключить и отключить агента (круг 12j)
+  agent: {
+    bool: ["dry-run", "yes", "force"], positional: [0, 2],
+    check: (f, p) => {
+      const usage = "использование: miksy agent  |  miksy agent add <имя>  |  miksy agent remove <имя>";
+      if (p.length && p[0] !== "add" && p[0] !== "remove") throw new UsageError(usage);
+      if (p.length === 1) throw new UsageError(`miksy agent ${p[0]} <имя> — укажите агента`);
+      if (!p.length && ("dry-run" in f || "yes" in f || "force" in f)) throw new UsageError("--dry-run, --yes и --force — для miksy agent add <имя> и miksy agent remove <имя>");
+      if ("force" in f && p[0] !== "remove") throw new UsageError("--force — только для miksy agent remove (убрать и правленные вручную файлы, бэкап будет)");
+    },
+  },
   trust: {
     valued: ["agent"], bool: ["confirm", "deny"], positional: [0, 1],
     check: (f) => { if ("confirm" in f && "deny" in f) throw new UsageError("укажите что-то одно: --confirm или --deny"); },

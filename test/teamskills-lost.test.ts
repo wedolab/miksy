@@ -47,6 +47,7 @@ test("ls-files -s, ls-tree и ls-files --eol: первый ответ потер
   let again: string;
   try { again = ask(); } finally { setGitSpawnForTest(null); }
   expect(again).toBe(plain);
-  // Каждый из трёх — потерян один раз и повторён
-  expect(Object.fromEntries(["ls-files -s", "ls-tree", "ls-files --eol"].map((k) => [k, calls.get(k)]))).toEqual({ "ls-files -s": 2, "ls-tree": 2, "ls-files --eol": 2 });
+  // Каждый из трёх — потерян один раз и повторён. ls-tree без кеша команды — дважды: разбор берёт SKILL.md из коммита
+  // (круг 12j), доставка — файлы skill; первый потерян и повторён
+  expect(Object.fromEntries(["ls-files -s", "ls-tree", "ls-files --eol"].map((k) => [k, calls.get(k)]))).toEqual({ "ls-files -s": 2, "ls-tree": 3, "ls-files --eol": 2 });
 }, 60000);

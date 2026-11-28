@@ -86,8 +86,10 @@ export function finishUpdate(o: { from: string; ask: Ask | null; run: Run; log?:
 
   log("\n1. Команда miksy и local/ (setup --yes, только безопасная часть)");
   // В терминале — и вопрос о найденных агентах вне agents (круг 10i): без него update дописывал бы и убранного
-  try { setup({ ask: null, agentAsk: o.ask, force: false, hints: false, log, engine }); }
-  catch (e) { log(`Ошибка setup: ${(e as Error).message}\nДвижок обновлён, но setup не выполнен: исправьте сказанное выше, затем miksy setup --yes`); }
+  // Код setup — в итог update (круг 12j): ошибка безопасной части не теряется за «записывать нечего»
+  let base = 0;
+  try { base = setup({ ask: null, agentAsk: o.ask, force: false, hints: false, log, engine }); }
+  catch (e) { base = 1; log(`Ошибка setup: ${(e as Error).message}\nДвижок обновлён, но setup не выполнен: исправьте сказанное выше, затем miksy setup --yes`); }
 
   let machine: Machine;
   try { machine = loadMachine(); }
@@ -113,17 +115,17 @@ export function finishUpdate(o: { from: string; ask: Ask | null; run: Run; log?:
   }
   if (!plan.changes) {
     log("\nЗаписывать агентам нечего — их настройки уже совпадают с конфигурацией.");
-    return 0;
+    return base;
   }
   if (!o.ask) {
     log(`\nЗаписать настройки агентам (агенту — после «да» пользователя): ${later}`);
-    return 0;
+    return base;
   }
   if (!o.ask.yes("\nЗаписать настройки агентам (sync --global и sync --all)?")) {
     log(`Не записано. Позже: ${later}`);
-    return 0;
+    return base;
   }
-  let code = 0;
+  let code = base;
   for (const args of [["--global"], ["--all"]]) {
     log(`\n$ miksy sync ${args.join(" ")}`);
     try { code = worstCode(code, o.run("sync", args, { ask: o.ask })); }

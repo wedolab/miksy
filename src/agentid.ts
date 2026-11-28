@@ -26,9 +26,9 @@ export function detectAgents(home: string, which: (cmd: string) => string | null
 
 // Агент найден на машине, но его нет в agents (local/machine.yaml): без терминала miksy его не подключает (круг 10i) —
 // подсказка, как подключить; убрал пользователь сам — делать ничего не нужно
-export function connectHint(n: number): string {
-  const it = n === 1 ? "его" : "их";
-  return `Подключить: miksy setup в терминале (спросит) или допишите ${it} в agents в local/machine.yaml, затем miksy sync --global и miksy sync --all. Убрали ${it} сами — ничего делать не нужно`;
+export function connectHint(ids: string[]): string {
+  const it = ids.length === 1 ? "его" : "их";
+  return `Подключить: ${ids.map((a) => `miksy agent add ${a}`).join(", ")} (допишет в agents и запишет настройки) или miksy setup в терминале (спросит). Убрали ${it} сами — ничего делать не нужно`;
 }
 export const notConnectedText = (ids: string[]): string =>
-  `${ids.length === 1 ? `найден агент ${ids[0]}, его нет` : `найдены агенты ${ids.join(", ")}, их нет`} в agents (local/machine.yaml) — miksy ${ids.length === 1 ? "его" : "их"} не настраивает. ${connectHint(ids.length)}`;
+  `${ids.length === 1 ? `найден агент ${ids[0]}, его нет` : `найдены агенты ${ids.join(", ")}, их нет`} в agents (local/machine.yaml) — miksy ${ids.length === 1 ? "его" : "их"} не настраивает. ${connectHint(ids)}`;

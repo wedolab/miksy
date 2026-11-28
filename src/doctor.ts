@@ -469,7 +469,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   // Агенты в PATH, которых нет в agents и нет в учёте (у агентов с учётом — строка выше): новый или убранный пользователем
   // — miksy не знает, подключать сам не будет; подсказка, как подключить (круг 10i). Без agents в machine.yaml — все агенты
   const outsideAgents = machine.agents ? detectAgents(machine.home, which).inPath.filter((a) => !enabled.has(a) && !retired.some(([r]) => r === a)) : [];
-  if (outsideAgents.length) info.push(`Найдены агенты вне agents (local/machine.yaml): ${outsideAgents.join(", ")} — miksy ${outsideAgents.length === 1 ? "его" : "их"} не настраивает. ${connectHint(outsideAgents.length)}`);
+  if (outsideAgents.length) info.push(`Найдены агенты вне agents (local/machine.yaml): ${outsideAgents.join(", ")} — miksy ${outsideAgents.length === 1 ? "его" : "их"} не настраивает. ${connectHint(outsideAgents)}`);
   if (leftTargets.size) info.push(`Учёт целей вне workspace без каталога (${leftTargets.size}; ${ownFiles(leftTargets)}): ${[...leftTargets].join(", ")} — каталога нет: диск не подключён или папку удалили. Убрать записанное туда: диск вернётся — miksy clean "<путь>"; папки больше нет — miksy clean "<путь>" (спросит, забыть ли; без терминала — --forget)${othersNote(leftTargets)}${trustNote(leftTargets) ? `. ${trustNote(leftTargets)}` : ""}`);
   // Прежние имена агентов в конфигурации работают как синонимы — подсказка переименовать
   const legacy = legacyAgentNames();

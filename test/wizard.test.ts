@@ -6,10 +6,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ask } from "../src/ask";
-import { runCommand } from "../src/commands";
+import { Cancelled, runCommand } from "../src/commands";
 import { ENGINE, configRoot } from "../src/load";
 import { canonical, inside } from "../src/paths";
-import { layoutWarning, setup, type System } from "../src/setup";
+import { layoutWarning, type Run, setup, type System } from "../src/setup";
 import { put, expectCode } from "./helpers";
 import { missingDrive } from "./nodrive";
 
@@ -67,12 +67,12 @@ function fixture() {
     refreshPath: () => {},
   };
   const out: string[] = [];
-  const wizard = (steps: Step[], opts: { yes?: boolean; force?: boolean } = {}) => {
+  const wizard = (steps: Step[], opts: { yes?: boolean; force?: boolean; run?: Run } = {}) => {
     const ask = opts.yes ? null : scripted(steps, out);
     const orig = console.log;
     console.log = (...a: unknown[]) => { out.push(a.map(String).join(" ")); };
     try {
-      const code = setup({ ask, force: !!opts.force, run: runCommand, engine, sys, log: (s = "") => out.push(s) });
+      const code = setup({ ask, force: !!opts.force, run: opts.run ?? runCommand, engine, sys, log: (s = "") => out.push(s) });
       const left = ask ? (ask as ReturnType<typeof scripted>).left() : 0;
       if (left) throw new Error(`мастер не задал ${left} вопросов сценария; вывод:\n${out.slice(-60).join("\n")}`);
       // Всё, что мастер нашёл и записал, — в песочнице теста
@@ -622,4 +622,34 @@ describe("мастер setup: без лишнего вывода (круг 11p)"
     finally { console.log = orig; }
     expect(out.join("\n")).toContain("Дальше: miksy sync --all и miksy sync --global");
   }, 120000);
+});
+
+// Круг 12j: код мастера — худший из его шагов записи (правило 12h: ошибка 1 важнее конфликта 3); отказ — не ошибка
+describe("мастер setup: код выхода по шагам записи (круг 12j)", () => {
+  const steps = (): Step[] => [
+    { q: /Откуда её взять/, a: "2" },
+    { q: /Где хранить конфигурацию/, a: "" },
+    { q: /git-репо и записать первый коммит/, a: "y" },
+    { q: /Корень workspace/, a: "" }, { q: /Есть ещё папки/, a: "" },
+    { q: /Записать local\/machine\.yaml/, a: "y" },
+    { q: /Скопировать это в/, a: "" },
+    ...ifInstaller([{ q: /Выполнить «.*node/i, a: "n" }]),
+    { q: /Создать команду/, a: "n" },
+    { q: /Перенести в конфигурацию/, a: "1" },
+    { q: /Записать в слой/, a: "y" },
+    { q: /полный план/, a: "" },
+    { q: /Записать настройки агентам сейчас/, a: "y" },
+  ];
+  // sync с записью — подменён (код или исключение); план (--dry-run) и adopt — настоящие
+  const faked = (result: number | Error): Run => (cmd, args, io) => {
+    if (cmd === "sync" && !args.includes("--dry-run")) { if (result instanceof Error) throw result; return result; }
+    return runCommand(cmd, args, io);
+  };
+  for (const [what, result, want] of [["ошибка sync — 1", 1, 1], ["конфликт sync — 3", 3, 3], ["исключение sync — 1", new Error("сбой"), 1], ["отказ в вопросе sync (Cancelled) — 0", new Cancelled(), 0]] as const)
+    test(what, () => {
+      const f = fixture();
+      project(f.ws, "Acme/app");
+      userMcp(f.home, { mine: { type: "stdio", command: "node", args: ["x.js"] } });
+      expectCode({ code: f.wizard(steps(), { run: faked(result) }), out: f.text() }, want);
+    }, 120000);
 });
