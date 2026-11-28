@@ -211,15 +211,13 @@ export function teamFiles(dir: string, rels: string[]): Set<string> {
 // исполняемые ключи — всегда: папка может быть общей с коллегой, рецензия 6x, A1), .codex/config.toml — тоже как
 // неотслеживаемый: свой только с записанным хешем (рецензия 6y, A1).
 // fingerprint — от полной структуры (FP): команда изменила настройки — решение спрашивается заново;
-// legacy — отпечаток прежнего расчёта (0.1.x и круги до 6x: ответы Claude входили в него, когда доверие ставил не
-// miksy), если он другой: «да» с ним принимается и переносится на новый (trustPlan: renew);
 // files — учтённые файлы (для показа: полное содержимое — в них)
-export function executableSettings(dir: string, git: boolean, agent: TrustAgent, own: OwnFiles = {}): { lines: string[]; fingerprint: string; files: string[]; legacy?: string } | null {
+export function executableSettings(dir: string, git: boolean, agent: TrustAgent, own: OwnFiles = {}): { lines: string[]; fingerprint: string; files: string[] } | null {
   const spec = trustOf(agent)!;
   const list = spec.settings.filter((c) => existsSync(join(dir, c.rel)));
   if (!list.length) return null;
   const team = git ? teamFiles(dir, list.map((c) => c.rel)) : new Set<string>();
-  const found: [string, unknown][] = [], past: [string, unknown][] = [], lines: string[] = [], files: string[] = [];
+  const found: [string, unknown][] = [], lines: string[] = [], files: string[] = [];
   for (const c of list) {
     const abs = join(dir, c.rel);
     const show = (r: Inspected) => { if (r) { lines.push(...r.lines); files.push(slash(abs)); } };
@@ -240,7 +238,6 @@ export function executableSettings(dir: string, git: boolean, agent: TrustAgent,
         const core = c.read(abs, c.rel, (doc) => spec.dialog!.strip(mine(doc)));
         const full = c.read(abs, c.rel, mine);
         if (core) found.push([c.rel, core.data]);
-        if (full) past.push([c.rel, full.data]);
         // Ответы в окне Claude в показе (не свои пользователя) — отдельной строкой: это не настройки команды
         if (own.dialog || !full) show(core);
         else {
@@ -251,12 +248,11 @@ export function executableSettings(dir: string, git: boolean, agent: TrustAgent,
       }
     }
     const r = c.read(abs, c.rel);
-    if (r) { found.push([c.rel, r.data]); past.push([c.rel, r.data]); }
+    if (r) found.push([c.rel, r.data]);
     show(r);
   }
   if (!lines.length) return null;
-  const fp = fingerprint(found), legacy = fingerprint(past);
-  return { lines, fingerprint: fp, files, ...(legacy !== fp && { legacy }) };
+  return { lines, fingerprint: fingerprint(found), files };
 }
 
 // ---- решения пользователя: local/trust.json ----
@@ -313,17 +309,6 @@ export function saveDecision(p: PendingTrust, answer: "yes" | "no") {
   else if (trustOf(p.agent)?.approvals && answer === "no") delete entry.mcpjson;
   writeAtomic(decisionsPath(), JSON.stringify({ version: 1, decisions: all }, null, 2) + "\n", { sensitive: true });
 }
-// «Да» прежнего расчёта (executableSettings: legacy) — на новый отпечаток: ответ и дата те же. sync сохраняет
-// (doctor и --dry-run — нет: «да» принимается и без переноса)
-export type TrustRenew = { dir: string; agent: DecisionKind; from: string; to: string };
-export function renewDecision(r: TrustRenew): boolean {
-  const all = loadDecisions();
-  const d = all[pathKey(r.dir)]?.[r.agent];
-  if (d?.answer !== "yes" || d.fingerprint !== r.from) return false;
-  d.fingerprint = r.to;
-  writeAtomic(decisionsPath(), JSON.stringify({ version: 1, decisions: all }, null, 2) + "\n", { sensitive: true });
-  return true;
-}
 
 // Список «нужно решение» для вывода sync/doctor/trust
 export function pendingText(list: PendingTrust[]): string[] {
@@ -377,13 +362,12 @@ const ADD = "будет добавлено при sync";
 // refuse — защита git из плана (gitRefusal: файл команды, в том числе за ссылкой; вложенное репо; сбой
 // git): одобрения пишутся только туда, куда план пишет остальные файлы. excluded — строки блока miksy этого
 // агента в .git/info/exclude проекта (улика своих одобрений, когда учёт их забыл). mark — отметка «проект забыт»
-// (доверие до «забыть» ставил miksy — ответы пользователя в окне Claude его). renew — «да» прежнего расчёта на новый
+// (доверие до «забыть» ставил miksy — ответы пользователя в окне Claude его)
 export function trustPlan(result: RenderResult, target: Target, machine: Machine, prev: TargetState, actions: Action[], agent: string,
   refuse: (path: string) => string | null = (p) => (protectedBy(p) ? "файл отслеживается git" : null), excluded: string[] = [], mark?: ForgottenMark, otherMachine: (rel: string) => boolean = () => false):
-  { actions: Action[]; missing: string[]; pending?: PendingTrust; advice: string[]; renew?: TrustRenew; own?: OwnFiles } {
+  { actions: Action[]; missing: string[]; pending?: PendingTrust; advice: string[]; own?: OwnFiles } {
   const out: Action[] = [], missing: string[] = [], advice: string[] = [];
   let pending: PendingTrust | undefined;
-  let renew: TrustRenew | undefined;
   let own: OwnFiles | undefined;
   const spec = trustOf(agent);
   if (target.scope !== "project" || !spec) return { actions: out, missing, advice };
@@ -450,14 +434,12 @@ export function trustPlan(result: RenderResult, target: Target, machine: Machine
       const decisions = exec ? decisionsHere(loadDecisions()[pathKey(target.dir)], target.dir, isReplaced(prev)) : undefined;
       if (exec && spec.dialog && !ownDialog && yesHere(decisions?.[a], target.dir, isReplaced(prev))) exec = see(true);
       const decision = decisions?.[a];
-      // «Да» прежнего расчёта (с ответами Claude в отпечатке) — принимается и переносится на новый
-      const old = !!exec?.legacy && decision?.answer === "yes" && decision.fingerprint === exec.legacy;
-      const approved = fromLayer?.item === true || (decision?.answer === "yes" && (decision.fingerprint === exec?.fingerprint || old));
+      const approved = fromLayer?.item === true || (decision?.answer === "yes" && decision.fingerprint === exec?.fingerprint);
       const mcp = appr && exec ? appr.servers(target.dir, !!target.git) : null;
       // «Да» серверам при «нет» доверию Claude — только отдельное (alone): пара от 0.2.0 — не основание
       const basis = approved || (decisions?.mcpjson?.answer === "yes" && decisions.mcpjson.fingerprint === mcp?.fingerprint
         && (decisions[a]?.answer !== "no" || decisions.mcpjson.alone === true));
-      return { exec, decisions, decision, approved, mcp, basis, old };
+      return { exec, decisions, decision, approved, mcp, basis };
     };
     let j = judge(regained);
     if (regained.length && !j.basis) { regained = []; j = judge([]); }
@@ -470,7 +452,6 @@ export function trustPlan(result: RenderResult, target: Target, machine: Machine
     const conflicting = new Set(actions.filter((x) => x.kind === "conflict").map((x) => pathKey(x.abs)));
     const accepted = Object.fromEntries(Object.entries(known).filter(([k]) => !conflicting.has(k)));
     own = { files: { ...prev.files, ...accepted }, approvals: regained.length ? regained : recordedApprovals };
-    if (j.old && exec) renew = { dir: target.dir, agent: a, from: decision!.fingerprint, to: exec.fingerprint };
     const declined = decision?.answer === "no";
     if (exec && !approved) pending = { dir: target.dir, rel: target.rel, agent: a, fingerprint: exec.fingerprint, lines: exec.lines, files: exec.files, ...(declined && { declined: true }), ...(mcp && { mcp: { fingerprint: mcp.fingerprint } }) };
 
@@ -588,7 +569,7 @@ export function trustPlan(result: RenderResult, target: Target, machine: Machine
   // доверия после sync не будет
   const untrusted = !trusted && !clean ? spec.untrustedAdvice?.(result) : null;
   if (untrusted) advice.push(untrusted);
-  return { actions: out, missing, ...(pending && { pending }), advice, ...(renew && { renew }), ...(own && { own }) };
+  return { actions: out, missing, ...(pending && { pending }), advice, ...(own && { own }) };
 }
 
 // Точная правка единственного поля проекта по разбору TOML (строка ключа вне многострочных строк,

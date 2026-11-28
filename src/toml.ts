@@ -49,11 +49,9 @@ export function parseToml(text: string): Record<string, any> {
 }
 
 export function tomlValue(value: unknown): string {
-  // Bun 1.3.14 меняет местами \\t и \\f при чтении TOML; Unicode-формы
-  // корректны и для Bun, и для нативного парсера Codex.
-  if (typeof value === "string") return JSON.stringify(value)
-    .replace(/\\./g, (s) => s === "\\t" ? "\\u0009" : s === "\\f" ? "\\u000C" : s)
-    .replace(/\u007f/g, "\\u007F");
+  // Экранирование JSON годится и для TOML; DEL (U+007F) JSON оставляет как есть, а TOML требует экранировать
+  // управляющие символы — требование TOML (прежняя замена \t и \f для Bun 1.3.14 снята в круге 12i: на 1.4.3 не нужна)
+  if (typeof value === "string") return JSON.stringify(value).replace(/\u007f/g, "\\u007F");
   if (typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return String(value);
   if (Array.isArray(value)) return `[${value.map(tomlValue).join(", ")}]`;
   if (object(value)) return `{ ${Object.entries(value).map(([k, v]) => `${tomlValue(k)} = ${tomlValue(v)}`).join(", ")} }`;

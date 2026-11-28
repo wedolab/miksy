@@ -7,7 +7,7 @@ import { shimNotes } from "./shim";
 import type { RenderResult } from "./adapter";
 import { apply, applyPlanned, approvalExclude, conflictFile, describe, plan, verifyMerges, type Action } from "./apply";
 import { cacheGit, gitCaching } from "./git";
-import { agentNote, decisionTitle, dialogTitle, askTrust, dialogOwn, dialogPrint, ownApprovals, executableSettings, ownFiles, type PendingTrust, pendingText, renewDecision, saveDecision, type TrustAgent, trustedByMiksy, trustMark, trustState, folderId, isReplaced } from "./trust";
+import { agentNote, decisionTitle, dialogTitle, askTrust, dialogOwn, dialogPrint, ownApprovals, executableSettings, ownFiles, type PendingTrust, pendingText, saveDecision, type TrustAgent, trustedByMiksy, trustMark, trustState, folderId, isReplaced } from "./trust";
 import { blocksOf as blocksWithMachine, ensureMachineId, machineId, machineUnknown, noteMachine, noteSkipped, resetSkipped, restoreSkipped, skippedReason } from "./machineid";
 import { backup, backupRel, KEEP_RUNS, runDir } from "./backup";
 import { parseArgs, UsageError, worstCode } from "./args";
@@ -346,8 +346,6 @@ function runTarget(
   }
   const p = result.trustPending;
   if (cmd === "sync" && p && !p.declined) pendingTrust.set(`${fold(pathKey(p.dir))}|${p.agent}`, { p, adapter, t });
-  // «Да», сохранённое прежним расчётом отпечатка, — на новый (doctor и --dry-run не сохраняют)
-  if (cmd === "sync" && result.trustRenew && !("dry-run" in flags)) renewDecision(result.trustRenew);
   if (cmd === "sync") result.warnings.push(...literalHints(actions, secrets, t.target.scope === "global" ? "--global" : t.target.dir, adapter.id));
   // Файл-секрет skill (git конфигурации его игнорирует) впервые копируется в эту цель — одна строка, при следующих sync
   // уже нет (действие «новый» только при первой записи; круг 11i-2)
@@ -613,6 +611,22 @@ function rememberTrust(manifest: Manifest, id: string, dir: string): boolean {
   if (folder) (manifest.trustedFolder ??= {})[id] = folder;
   else if (manifest.trustedFolder) delete manifest.trustedFolder[id];
   return true;
+}
+// Отметки «доверие ставил miksy» после clean (trustedBefore, trustedFolder) по папкам, которых больше нет: цели нет в
+// учёте, папки нет, а её корень доступен. Недоступный корень и папку вне workspace не трогаем: там «папки нет» не значит
+// «пропала» (диск не подключён; круг 12i). true — учёт изменился
+function pruneTrustedBefore(manifest: Manifest, machine: Machine): boolean {
+  let changed = false;
+  for (const id of Object.keys(manifest.trustedBefore ?? {})) {
+    const dir = id.slice(id.indexOf("|") + 1);
+    if (manifest.targets[id] || existsSync(dir) || stranded(dir, machine)) continue;
+    delete manifest.trustedBefore![id];
+    if (manifest.trustedFolder) delete manifest.trustedFolder[id];
+    changed = true;
+  }
+  if (manifest.trustedBefore && !Object.keys(manifest.trustedBefore).length) delete manifest.trustedBefore;
+  if (manifest.trustedFolder && !Object.keys(manifest.trustedFolder).length) delete manifest.trustedFolder;
+  return changed;
 }
 // Отметка «доверие ставил miksy» после clean больше не нужна: цель снова в учёте и помнит это сама (everTrusted)
 function dropTrustedBefore(manifest: Manifest, id: string) {
@@ -1341,6 +1355,8 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       // Настоящие пути корней — в учёт, даже если цели не изменились: без них цели корня-ссылки, ставшего
       // недоступным, выглядели бы пропавшими (src/load.ts: parseRoots)
       if (!("dry-run" in flags) && rootsChanged && Object.keys(manifest.targets).length) saveManifest(manifest);
+      // Отметки «доверие ставил miksy» по пропавшим папкам (круг 12i)
+      if (!("dry-run" in flags) && pruneTrustedBefore(manifest, machine)) saveManifest(manifest);
       // Номер машины, под которым учёт записывает блоки exclude (круг 10z-2)
       if (!("dry-run" in flags) && noteMachine(manifest, undefined, flags["machine-was"])) saveManifest(manifest);
       if (builtinSeen) {

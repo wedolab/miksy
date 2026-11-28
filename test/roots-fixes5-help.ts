@@ -152,32 +152,7 @@ describe("B.1: ответы пользователя в окне Claude и до�
     expect({ trusted: trusted(f.home, app), approvals: local(app).enabledMcpjsonServers }).toEqual({ trusted: true, approvals: ["team"] });
   }, 120000);
 
-  test("решение, сохранённое прежним расчётом (с ответами Claude в отпечатке), работает без нового вопроса и переносится на новый расчёт", () => {
-    const f = cliFixture({ agents: ["claude"], projects: ["Org/p1"] });
-    const app = `${f.ws}/Org/p1`;
-    team(app);
-    allowInClaude(app);
-    // Отпечаток 0.1.1 и прежних кругов, когда доверие ставил не miksy: ответы Claude входили в него
-    const canon = (v: unknown): unknown => (Array.isArray(v) ? v.map(canon)
-      : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])])) : v);
-    const fp = (data: unknown) => "v2:" + createHash("sha256").update(JSON.stringify(canon(data))).digest("hex");
-    const servers = { team: { command: "team-server" } };
-    const old = fp([[".claude/settings.local.json", { permissions: { allow: ["Bash(ls:*)"] } }], [".mcp.json", servers]]);
-    put(`${f.config}/local/trust.json`, JSON.stringify({ version: 1, decisions: { [app]: { rel: "Org/p1", claude: { answer: "yes", fingerprint: old, date: "2026-11-01" }, mcpjson: { answer: "yes", fingerprint: fp([[".mcp.json", servers]]), date: "2026-11-01" } } } }, null, 2));
-    const s = f.run(["sync", app]);
-    expect({ ask: asked(s), trusted: trusted(f.home, app), approvals: local(app).enabledMcpjsonServers }).toEqual({ ask: false, trusted: true, approvals: ["team"] });
-    // Перенесено на новый расчёт: отпечаток — без ответов Claude
-    const saved = JSON.parse(read(`${f.config}/local/trust.json`)).decisions;
-    const entry = Object.entries<any>(saved).find(([k]) => k.toLowerCase() === app.toLowerCase())![1];
-    expect(entry.claude).toEqual({ answer: "yes", fingerprint: fp([[".mcp.json", servers]]), date: "2026-11-01" });
-    // Пользователь ответил Claude ещё раз — вопроса нет, доверие стоит
-    allowInClaude(app, "Bash(cat:*)");
-    const runs = [1, 2, 3].map(() => f.run(["sync", app]));
-    expect(runs.map(swing)).toEqual([STEADY, STEADY, STEADY]);
-    expect(trusted(f.home, app)).toBe(true);
-  }, 120000);
-
-  test("решение, сохранённое прежним расчётом при доверии miksy (ответы Claude не в отпечатке), работает без нового вопроса и без доверия miksy", () => {
+  test("«да», сохранённое с отпечатком без ответов Claude (нынешний расчёт), работает без нового вопроса и без доверия miksy", () => {
     const f = cliFixture({ agents: ["claude"], projects: ["Org/p1"] });
     const app = `${f.ws}/Org/p1`;
     team(app);

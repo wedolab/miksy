@@ -15,7 +15,7 @@ import type { Machine } from "./types";
 import { configRoot } from "./load";
 import { ensurePrivateLocal } from "./secretfiles";
 import { modesWork, modeSys, noModeAt, setMode } from "./modes";
-import { agentId, aliasesOf } from "./agentid";
+import { aliasesOf } from "./agentid";
 import { allMiksyLines, blocksOf, coveredBy, type ExcludeBlock, lineAlive, removeBlock, setBlock } from "./excludeblocks";
 import { ensureMachineId, machineId, machineUnknown, noteSkipped } from "./machineid";
 import { editToValue, JsoncError, parseJsonc, readJsoncText, sameValue } from "./jsonc";
@@ -346,16 +346,13 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   const otherMachine = (rel: string, path: string) => target.scope === "project" && !!foreign.length
     && (coveredBy(foreign, rel) || (inside(pathKey(path), target.dir) && coveredBy(foreign, relOf(pathKey(path)))));
   // Конфликт файла под строкой блока другой машины (общая папка, круг 11d): его переписала она — причина, где её видно,
-  // и что сделать, вместо «изменён вручную» / «нет в учёте»; null — файл не другой машины
+  // и что сделать, вместо «изменён вручную» / «нет в учёте»; null — файл не другой машины. Блоки других машин читаются
+  // только этого агента (blocksOf с его именем): разные агенты не делят файлы проекта (тест — round12i), поэтому причины
+  // «там этот файл пишет другой агент» нет — эта проверка была недостижима и убрана в круге 12i
   const rewrittenBy = (f: RenderedFile, path: string, content: string): string | null => {
     if (!otherMachine(f.path, path)) return null;
-    const rel = f.path;
-    const owners = [...new Set(foreignBlocks.filter((b) => coveredBy(b.lines, rel) || coveredBy(b.lines, relOf(pathKey(path)))).map((b) => b.owner.split("@")[0]))];
-    const mine = blockOwner.split("@")[0];
     const causes = [
       olderCause(f, path),
-      owners.length && !owners.some((o) => agentId(o) === agentId(mine))
-        ? `там этот файл пишет другой агент (${owners.join(", ")}) — у машин разные agents в local/machine.yaml` : "",
       mcpDiff(f, path, content),
     ].filter(Boolean);
     // Файл покрыт строками обеих машин — без видимой причины это может быть и ручная правка: текст мягче
@@ -958,8 +955,6 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     }
     if (trust.pending) result.trustPending = trust.pending;
     else delete result.trustPending;
-    if (trust.renew) result.trustRenew = trust.renew;
-    else delete result.trustRenew;
     if (trust.own) result.trustOwn = trust.own;
     else delete result.trustOwn;
     return finish(list);
