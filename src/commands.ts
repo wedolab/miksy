@@ -42,6 +42,7 @@ import type { Machine, McpServer, Resolved } from "./types";
 import { deliveredSkillNames, deliveryOrder } from "./registry";
 import { backupsRefusal, checkLocalAccess, ensurePrivateLocal, noPermsText, tolerateOpenLocal, linkedDir, localAccessText, neededSecrets, pruneSecretFiles, secretFileState, secretsDir, secretWritable, writeSecretFiles } from "./secretfiles";
 import { freshNoModes, noModesText, resetModes } from "./modes";
+import { acquireLock, holderText, otherWriter, releaseLock } from "./runlock";
 
 // Ссылка (в том числе битая)
 const isLinkPath = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
@@ -927,6 +928,19 @@ const tilde = (s: string) => (TILDE.test(s) ? slash(expandHome(s, homeDir())) : 
 // Одна команда miksy: код выхода (0 — успех, 1 — ошибка или проблемы doctor, 3 — только конфликты). Ошибки — исключения
 // (UsageError — код 2, Cancelled — отказ в подтверждении). io.ask — вопросы (по умолчанию — терминал,
 // если он есть); io.observe — план каждой цели sync/clean. Кеш git — на одну команду (если включён)
+// Пишет ли команда (учёт, local/, файлы агентов): только такие берут замок записи (круг 12l, src/runlock.ts). Читающие —
+// doctor, explain, skills, projects, version, secret, списки без имени, --dry-run и sync --out (только песочница)
+function writes(cmd: string, flags: Record<string, string>, positional: string[]): boolean {
+  if ("dry-run" in flags) return false;
+  if (cmd === "sync") return !("out" in flags);
+  if (cmd === "update") return !("check" in flags);
+  if (cmd === "root") return positional.length > 0;
+  if (cmd === "mcp" || cmd === "agent") return positional.length === 2;
+  return ["clean", "trust", "target", "adopt", "restore", "setup", "downgrade"].includes(cmd);
+}
+// Глубина вложенных runCommand: замок берёт только верхняя команда (мастер → sync, agent add → sync — тот же запуск)
+let depth = 0;
+
 export function runCommand(cmd: string, rest: string[], io: { ask?: Ask | null; observe?: (r: TargetReport) => void; hints?: boolean } = {}): number {
   const parsed = parseArgs(cmd, rest);
   // «~», «~/…» и «~\…» в путях — домашний каталог: PowerShell 5.1 передаёт «~» программе как есть (выпуск 0.2.1, A4).
@@ -947,7 +961,17 @@ export function runCommand(cmd: string, rest: string[], io: { ask?: Ask | null; 
   resetSkipped();
   // Ворота проверки файлов настроек (круг 12f, src/load.ts): у каждого запуска свои
   const outerGate = swapGate();
+  const top = depth === 0;
+  depth++;
   try {
+    // Замок записи — до любых записей; занят другим miksy — ожидание до 30 с, затем отказ (круг 12l)
+    if (top && writes(cmd, flags, positional)) acquireLock(`${cmd}${rest.length ? " " + rest.join(" ") : ""}`.slice(0, 120));
+    // Чужая запись идёт сейчас: проверка и план могут показать промежуточное (только при живом процессе: брошенный замок
+    // после Ctrl+C — молча)
+    if (top && !writes(cmd, flags, positional) && (cmd === "doctor" || "dry-run" in flags)) {
+      const w = otherWriter();
+      if (w) console.log(`Идёт запись другим miksy: ${holderText(w)} — ${cmd === "doctor" ? "проверка" : "план"} может показать промежуточное состояние; повторите после него.\n`);
+    }
     let code = command(cmd, flags, positional, parsed.tail);
     // Номер этой машины не получен (круг 10z-2, src/machineid.ts): проекты с git отложены — одна строка, код не 0
     const why = skippedReason();
@@ -957,7 +981,11 @@ export function runCommand(cmd: string, rest: string[], io: { ask?: Ask | null; 
     }
     return code;
   }
-  finally { ask = null; observe = null; hints = true; restorePaths(paths); restoreSkipped(outer); swapGate(outerGate); }
+  finally {
+    depth--;
+    if (top) releaseLock();
+    ask = null; observe = null; hints = true; restorePaths(paths); restoreSkipped(outer); swapGate(outerGate);
+  }
 }
 
 // Ворота проверки файлов настроек (круг 12f): ошибки файлов, которые команда прочитала, — отказ до записи одним

@@ -3,6 +3,7 @@
 // (setup --yes, sync --global, sync --all, doctor): так настройки агентов пишутся так, как их пишет она. Всё, что
 // нужно этому процессу (CHANGELOG, local/machine.yaml), читается до checkout: после него на диске — прежний код.
 // Ниже DOWNGRADE_MIN — отказ: старым версиям нужна ручная подготовка (рецепт — в docs/update.md выпуска 0.3.5)
+import { lockEnv } from "./runlock";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Ask } from "./ask";
@@ -194,7 +195,7 @@ export function downgrade(o: DowngradeOptions): number {
   };
   log(`\n✓ движок на выпуске ${target} (был ${cur}). Дальше — шаги версией ${target}; если прервётся, выполните сами: ${rest(0)}.`);
   const step = o.step ?? ((e: string, args: string[]) => {
-    const r = Bun.spawnSync([process.execPath, ...engineBunArgs(e), join(e, "src", "cli.ts"), ...args], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    const r = Bun.spawnSync([process.execPath, ...engineBunArgs(e), join(e, "src", "cli.ts"), ...args], { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: lockEnv() });
     return r.exitCode ?? 1;
   });
   const steps = o.ask ? all : all.slice(0, 1);

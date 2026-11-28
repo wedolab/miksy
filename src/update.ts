@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { worstCode } from "./args";
+import { lockEnv } from "./runlock";
 import type { Ask } from "./ask";
 import { entriesBetween, entryText, hasSection, isEmpty, parseChangelog, type Entry } from "./changelog";
 import { doctor } from "./doctor";
@@ -315,7 +316,7 @@ export function update(o: UpdateOptions): number {
   function done(): number {
     log(`\n✓ движок обновлён: ${current} → ${describeEngine(engine)}`);
     const finish = o.finish ?? ((e: string, from: string) => {
-      const r = Bun.spawnSync([process.execPath, ...engineBunArgs(e), join(e, "src", "cli.ts"), "update", "--finish", "--from", from], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+      const r = Bun.spawnSync([process.execPath, ...engineBunArgs(e), join(e, "src", "cli.ts"), "update", "--finish", "--from", from], { stdin: "inherit", stdout: "inherit", stderr: "inherit", env: lockEnv() });
       return r.exitCode ?? 1;
     });
     return finish(engine, curVersion ?? "0.0.0");
