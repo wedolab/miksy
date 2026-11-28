@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { configRoot } from "./load";
-import { inside, pathKey, slash } from "./paths";
+import { inside, pathKey, slash, realPath } from "./paths";
 import { blockText } from "./toml";
 import type { TrustRecord } from "./trust";
 import { busyError } from "./locks";
@@ -389,7 +389,7 @@ export function writeAtomic(path: string, content: string, opts: { executable?: 
 function linkTarget(path: string): string {
   if (!isLink(path)) return path;
   try {
-    return realpathSync(path);
+    return realPath(path);
   } catch {
     throw new Error(`${path}: симлинк указывает на несуществующий файл — не пишу`);
   }

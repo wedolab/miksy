@@ -2,9 +2,9 @@
 // порядке, — несколько установок одной программы, переменные, меняющие каталог настроек агента,
 // конфигурация не та, что рядом с движком. Только сообщения (doctor — «Справочно», мастер setup —
 // шаг программ): ничего не удаляется и не меняется
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { canonical, fold, samePath, slash } from "./paths";
+import { canonical, fold, samePath, slash, realPath } from "./paths";
 import type { Os } from "./types";
 import { agentId } from "./agentid";
 import { ADAPTERS } from "./agents";
@@ -37,7 +37,7 @@ const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { ret
 // Один файл — одна установка: ссылки (Homebrew) раскрываются; scoop — shim и каталог версии
 export const real = (p: string) => {
   let r: string;
-  try { r = fold(slash(realpathSync(p))); } catch { r = fold(slash(p)); }
+  try { r = fold(slash(realPath(p))); } catch { r = fold(slash(p)); }
   return r.replace(/\/scoop\/(?:shims\/([^/]+)\.exe|apps\/([^/]+)\/[^/]+\/[^/]+\.exe)$/i, (_m, shim, app) => `/scoop/${(shim ?? app).toLowerCase()}`);
 };
 const pathOf = (env: Env) => env[Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH"] ?? "";

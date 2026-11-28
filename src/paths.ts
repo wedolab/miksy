@@ -1,7 +1,7 @@
 // Границы файловой системы: куда miksy вправе писать и что вправе удалять.
 // Путь сравнивается в каноническом виде: симлинки и junction в существующей части пути раскрыты,
 // `..` свёрнуты. Цель должна оставаться внутри своего корня (проект или домашний каталог).
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -91,6 +91,30 @@ export function cachePaths(on: boolean): Map<string, string | Error> | null {
 }
 export const restorePaths = (was: Map<string, string | Error> | null) => { canonCache = was; };
 
+// Настоящий путь (realpath). Bun 1.4.3 на macOS и Linux не находит путь, в имени которого «\» (ENOENT; в 1.4.4
+// исправлено, а 1.4.3 — минимальная версия miksy): тогда свой обход — realpath части до первого имени с «\», дальше по
+// одному имени, ссылки — через readlink (он в 1.4.3 работает)
+export function realPath(p: string): string {
+  try { return realpathSync.native(p); }
+  catch (e) {
+    if (process.platform === "win32" || !p.includes("\\") || (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    return realWalk(resolve(p), 0);
+  }
+}
+export function realWalk(p: string, depth = 0): string {
+  const segs = p.split("/").filter(Boolean);
+  const i = segs.findIndex((s) => s.includes("\\"));
+  if (i < 0) return realpathSync.native(p);
+  let cur = realpathSync.native(`/${segs.slice(0, i).join("/")}`);
+  for (const s of segs.slice(i)) {
+    const next = cur === "/" ? `/${s}` : `${cur}/${s}`;
+    if (!lstatSync(next).isSymbolicLink()) { cur = next; continue; }
+    if (depth >= 40) throw Object.assign(new Error(`${next}: цикл симлинков`), { code: "ELOOP" });
+    cur = realWalk(resolve(dirname(next), readlinkSync(next)), depth + 1);
+  }
+  return cur;
+}
+
 // Канонический путь: realpath ближайшего существующего предка + несуществующий остаток.
 // Битый симлинк в пути — ошибка: куда он поведёт после создания цели, неизвестно
 export function canonical(path: string): string {
@@ -116,7 +140,7 @@ function canonicalNow(path: string): string {
       rest.unshift(basename(p));
       p = up;
     }
-    real = realpathSync.native(p);
+    real = realPath(p);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     throw new Error(`${slash(p)}: ${code === "EACCES" || code === "EPERM" ? "нет доступа (права каталога)"

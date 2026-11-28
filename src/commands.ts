@@ -1,8 +1,8 @@
 // Команды miksy: разбор аргументов и выполнение в этом процессе. CLI (src/cli.ts) и мастер setup
 // (src/setup.ts) вызывают runCommand; вопросы — через Ask (в терминале — prompt, в тестах — сценарий)
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { cachePaths, canonical, restorePaths, fold, homeDir, inside, pathKey, quoteArg, sameKey, samePath, slash, driveRoot, expandHome, TILDE, trimSlash } from "./paths";
+import { cachePaths, canonical, restorePaths, fold, homeDir, inside, pathKey, quoteArg, sameKey, samePath, slash, driveRoot, expandHome, TILDE, trimSlash, realPath } from "./paths";
 import { shimNotes } from "./shim";
 import type { RenderResult } from "./adapter";
 import { apply, applyPlanned, approvalExclude, conflictFile, describe, plan, verifyMerges, type Action } from "./apply";
@@ -820,7 +820,7 @@ function syncProject(path: string | undefined, machine: Machine, out: boolean): 
   const known = agentDirs(machine);
   const isGroup = (d: string) => groups.find((g) => sameKey(g.abs, d));
   if (path === undefined) {
-    const cwd = slash(realpathSync.native(process.cwd()));
+    const cwd = slash(realPath(process.cwd()));
     // Служебные каталоги miksy (копии и бэкапы в out/, local/, dist/ движка и конфигурации) — не проекты:
     // их пропускают projects, sync --all и target
     if (serviceDir(cwd))
@@ -954,7 +954,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       // Без пути — текущий каталог (как sync); --global — домашние настройки агентов. Каталог вне всех
       // корней workspace получает только глобальные настройки — их и показываем
       if (positional[0] !== undefined && !existsSync(driveRoot(positional[0]))) findProject(positional[0], roots); // понятная ошибка «каталога нет»
-      const abs = "global" in flags ? "" : slash(realpathSync.native(resolve(driveRoot(positional[0] ?? "."))));
+      const abs = "global" in flags ? "" : slash(realPath(resolve(driveRoot(positional[0] ?? "."))));
       // Без пути в служебном каталоге miksy — как у sync: это не проект
       if (abs && positional[0] === undefined && serviceDir(abs))
         throw new UsageError(`${abs} — служебный каталог miksy (копии, бэкапы, сборки): настроек он не получает. Что получит проект — miksy explain <путь проекта>`);

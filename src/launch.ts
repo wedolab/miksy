@@ -9,11 +9,11 @@
 // Скрипты — own-файлы base "local" (local/run/<агент>/<цель>/): учёт, clean и doctor — как у
 // остальных файлов. Значений секретов скрипты не содержат: только имена и пути.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { RenderedFile, Target } from "./adapter";
-import { fold, pathKey, slash } from "./paths";
+import { fold, pathKey, slash, realPath } from "./paths";
 import type { McpServer, Os } from "./types";
 import { BRIDGE_RESET, bridgeEnv, type Part, parts, serverSecrets } from "./vars";
 
@@ -104,7 +104,7 @@ export { BRIDGE_RESET };
 // пропадает и мосты падают. Берётся путь без версии, который ведёт на тот же файл: bun из PATH,
 // ~/.bun/bin, scoop current, <prefix>/bin Homebrew; иначе — как есть
 export function stableBun(exec: string, candidates = bunCandidates(exec)): string {
-  const key = (p: string) => { try { return fold(slash(realpathSync(p))); } catch { return null; } };
+  const key = (p: string) => { try { return fold(slash(realPath(p))); } catch { return null; } };
   const target = key(exec);
   if (!target) return exec;
   return candidates.find((c) => c && key(c) === target) ?? exec;

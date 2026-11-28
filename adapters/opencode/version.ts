@@ -1,7 +1,7 @@
 // Основная версия opencode по установке (сводка окружения: doctor, мастер) — src/adapter.ts programMajor
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { slash } from "../../src/paths";
+import { slash, realPath } from "../../src/paths";
 import { real } from "../../src/environ";
 
 const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { return false; } };
@@ -11,7 +11,7 @@ const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { ret
 // который запускает opencode из того же каталога; установщик 1.x её не пишет (а opencode2 — большая
 // программа: так раньше ставили 2.x рядом с 1.x). Возвращает основную версию или null — не этот случай
 function installerMajor(exe: string): number | null {
-  for (const p of [slash(exe), (() => { try { return slash(realpathSync(exe)); } catch { return null; } })()]) {
+  for (const p of [slash(exe), (() => { try { return slash(realPath(exe)); } catch { return null; } })()]) {
     if (!p || !/\/\.opencode\/bin\/opencode(\.exe|\.cmd)?$/i.test(p)) continue;
     const dir = dirname(p);
     const shim = ["opencode2", "opencode2.cmd"].map((n) => join(dir, n)).find(isFile);

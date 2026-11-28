@@ -6,12 +6,12 @@
 //    «права …», doctor — «Справочно»; права снова работают — точка уходит. local/ (секреты) на таком диске — отказ
 //    записи с понятным текстом (проба — localPermsSys), --dry-run и doctor — то же; clean работает.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runCommand } from "../src/commands";
 import { checkTree } from "../src/load";
 import { modeSys, resetModeSys } from "../src/modes";
-import { inside, slash, treeSlash } from "../src/paths";
+import { inside, realWalk, slash, treeSlash } from "../src/paths";
 import { localPermsSys } from "../src/secretfiles";
 import { cliFixture, expectCode, gitInit, put } from "./helpers";
 
@@ -47,6 +47,22 @@ describe("12g: «\\» в имени", () => {
     // Повторный sync — изменений нет
     expect(f.run(["sync", "--all"]).out).not.toMatch(/записать|обновить/);
   }, 60000);
+
+  // Bun 1.4.3 (минимальная версия, ею идёт CI): realpath пути с «\» в имени — ENOENT; realPath обходит это своим
+  // обходом (realWalk). Здесь обход проверяется напрямую — на любой версии Bun: тот же ответ, что у исправного realpath
+  test.skipIf(win)("realWalk: путь с «\\» и ссылки по дороге — как realpath", () => {
+    const f = cliFixture({ projects: [] });
+    const base = realpathSync(f.dir);
+    mkdirSync(`${base}/a\\b/c`, { recursive: true });
+    mkdirSync(`${base}/plain/d`, { recursive: true });
+    symlinkSync(`${base}/a\\b/c`, `${base}/l\\k`);
+    symlinkSync("../plain", `${base}/a\\b/up`);
+    // Ожидаемое — строкой: сам realpath на Bun 1.4.3 здесь не годится для сравнения
+    expect(realWalk(`${base}/a\\b/c`)).toBe(`${base}/a\\b/c`);
+    expect(realWalk(`${base}/l\\k`)).toBe(`${base}/a\\b/c`);
+    expect(realWalk(`${base}/a\\b/up/d`)).toBe(`${base}/plain/d`);
+    expect(() => realWalk(`${base}/a\\b/нет`)).toThrow();
+  });
 
   test("tree с «\\» у дополнительного корня — раздел через «/» (как раньше, на всех ОС)", () => {
     const f = cliFixture();

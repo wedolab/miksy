@@ -5,12 +5,12 @@
 // терминала его не защищает — защищают правила skill. Объявление — защита от ошибки, не граница доступа: место
 // определяется рабочим каталогом, агент может его сменить (круг 11l, docs/layers.md)
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { UsageError } from "./args";
 import { resolve } from "node:path";
 import { loadSecrets, serviceDir } from "./load";
-import { driveRoot, slash } from "./paths";
+import { driveRoot, slash, realPath } from "./paths";
 import { enclosingTarget, globalTarget, layersOf, projectTarget } from "./registry";
 import { merge } from "./resolve";
 import { locate, machineRoots } from "./roots";
@@ -21,7 +21,7 @@ export type SecretPlace = { where: string; layers: string[]; names: Sourced<stri
 // Секреты для skills места каталога dir: глобальные слои, затем слои места (как explain без пути). Слой у имени —
 // первый, где оно объявлено
 export function placeSkillSecrets(dir: string, machine: Machine): SecretPlace {
-  const abs = slash(realpathSync.native(resolve(driveRoot(dir))));
+  const abs = slash(realPath(resolve(driveRoot(dir))));
   if (serviceDir(abs)) throw new Error(`${abs} — служебный каталог miksy (копии, бэкапы, сборки): секреты здесь не выдаются`);
   const roots = machineRoots(machine);
   const place = locate(abs, roots);

@@ -12,11 +12,11 @@
 //   нужно; относительная цель — от папки ссылки), на файл — символическая ссылка. Та же ссылка уже на месте — пропуск;
 //   иначе новая создаётся рядом (<имя>.miksy-new) и встаёт на место прежней; при неудаче остаток убирается;
 // - ошибка по файлу — строка «не возвращён: … — причина», остальное возвращается; повторять безопасно.
-import { chmodSync, closeSync, copyFileSync, existsSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join, relative, resolve, win32 } from "node:path";
 import { behindLink, closeOwn, ensurePrivateLocal, refuseBackupPath } from "./secretfiles";
 import { ADAPTERS } from "./registry";
-import { homeDir, slash } from "./paths";
+import { homeDir, slash, realPath } from "./paths";
 import { loadManifest, type Manifest } from "./manifest";
 import type { HomeItem, HomeMerge } from "./adapter";
 import { agentId } from "./agentid";
@@ -194,7 +194,7 @@ export function reason(e: unknown, item: Item, t: string): string {
   // restore ставит вместо того, что на месте, — пометка у самого файла на месте, не у цели ссылки
   let readOnly = false, at = t;
   try {
-    if (!item.link) { at = realpathSync(t); readOnly = !(statSync(at).mode & 0o200); }
+    if (!item.link) { at = realPath(t); readOnly = !(statSync(at).mode & 0o200); }
     else readOnly = !isLinkAt(t) && !(statSync(t).mode & 0o200);
   } catch { /* нет */ }
   if (readOnly) return readOnlyHint(slash(at));

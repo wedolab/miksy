@@ -3,12 +3,12 @@
 // наследования, только текущий пользователь; файлы наследуют). Без бэкапов и без хешей в учёте:
 // значение не должно появиться ни в одной копии. Какие файлы нужны — объединение секретов всех
 // целей учёта (TargetState.secrets); лишние удаляются.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { configRoot } from "./load";
 import { type Manifest, writeAtomic } from "./manifest";
-import { slash } from "./paths";
+import { slash, realPath } from "./paths";
 import { modeSys, mountPoint, tryChmod } from "./modes";
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -90,7 +90,7 @@ export function pruneSecretFiles(needed: Set<string>, dryRun: boolean, ledger: s
 export function linkedDir(dir: string): boolean {
   if (!isLink(dir)) return false;
   let target: string;
-  try { target = realpathSync(dir); }
+  try { target = realPath(dir); }
   catch { throw new Error(`${slash(dir)}: битая ссылка внутри local/ — исправьте или удалите её`); }
   const why = aclProblem(target);
   if (why) throw new Error(`${slash(dir)} — ссылка на ${slash(target)}: ${why}; miksy права цели ссылки не меняет — закройте вручную${SHELL}: ${closeCommand(target)}`);
@@ -208,7 +208,7 @@ function walkOriginals(root: string): Walk & { locked: string[] } {
 // local/ целиком может быть ссылкой (перенесён на другой том): права — у каталога назначения
 function localRoot(dir: string): string {
   if (!isLink(dir)) return dir;
-  try { return realpathSync(dir); }
+  try { return realPath(dir); }
   catch { throw new Error(`${slash(dir)}: ссылка local/ ведёт в несуществующий каталог`); }
 }
 
@@ -224,7 +224,7 @@ function inCopy(root: string, link: string): boolean {
 function linkProblems(root: string, links: string[]): string[] {
   return links.filter((l) => !inCopy(root, l) && !(samePathKey(l, join(root, "backups")) || under(join(root, "backups"), l))).flatMap((l) => {
     let target: string;
-    try { target = realpathSync(l); } catch { return [`${slash(l)}: битая ссылка внутри local/ — исправьте или удалите её`]; }
+    try { target = realPath(l); } catch { return [`${slash(l)}: битая ссылка внутри local/ — исправьте или удалите её`]; }
     const why = aclProblem(target);
     return why ? [`${slash(l)} → ${slash(target)}: ${why} — это ссылка: miksy права её цели не меняет, закройте вручную${SHELL}: ${closeCommand(target)}`] : [];
   });
@@ -271,7 +271,7 @@ function linkRefusal(p: string): string | null {
     // закрой цель, — выход один: заменить её обычной папкой (круг 8d, A №3)
     const deep = /\/backups\/originals\/[^/]/i.test(slash(p));
     let target: string;
-    try { target = realpathSync(p); }
+    try { target = realPath(p); }
     catch { return `${slash(p)}: битая ссылка внутри local/ — ${NOT_HERE}. ${deep ? "Замените" : "Исправьте ссылку или замените"} её обычной папкой ${slash(p)} (оригиналы ваших файлов, если были, остались в её прежней цели — скопируйте их сюда; шаги — docs/troubleshooting.md, сообщение «… ссылка на …: … miksy не пишет туда бэкапы»)`; }
     let why: string | null;
     try { why = aclProblem(target); } catch (e) { why = `права не прочитать (${(e as Error).message})`; }
@@ -350,7 +350,7 @@ export function backupsRefusal(dir = join(configRoot(), "local"), links?: string
         if (e.isDirectory() && /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/.test(e.name)) { const why = noAccess(join(b, e.name)); if (why) bad.push([join(b, e.name), why]); }
       if (!bad.length) return null;
       const [p, why] = bad[0];
-      return `${slash(p)}${bad.length > 1 ? ` (и ещё ${bad.length - 1})` : ""}: ${why}. ${NOT_HERE}. Закройте папку бэкапов и всё в ней${SHELL}: ${closeTreeCommand(realpathSync(b))}`;
+      return `${slash(p)}${bad.length > 1 ? ` (и ещё ${bad.length - 1})` : ""}: ${why}. ${NOT_HERE}. Закройте папку бэкапов и всё в ней${SHELL}: ${closeTreeCommand(realPath(b))}`;
     }
     if (!existsSync(b)) return null;
     // Только на пути записи: originals и всё под ней; старые папки запусков и копии «до miksy» miksy не пишет (A №6)
@@ -631,10 +631,10 @@ export function checkSecretFiles(needed: Map<string, string[]>, secrets: Record<
   // icacls по самой ссылке читал бы права её объекта
   const linked = isLink(dir);
   let target: string | null = null;
-  try { target = linked ? realpathSync(dir) : null; } catch { /* битая — ниже */ }
+  try { target = linked ? realPath(dir) : null; } catch { /* битая — ниже */ }
   const targetWhy = !linked ? null : target ? aclProblem(target) : "битая ссылка внутри local/ — исправьте или удалите её";
   // Готовая команда — в конце строки (C11): что закрыть, miksy знает сам
-  const manual = (p: string) => { let t = p; try { t = realpathSync(p); } catch { /* битая */ } return ` — это ссылка: miksy права её цели не меняет, закройте вручную${SHELL}: ${closeCommand(t)}`; };
+  const manual = (p: string) => { let t = p; try { t = realPath(p); } catch { /* битая */ } return ` — это ссылка: miksy права её цели не меняет, закройте вручную${SHELL}: ${closeCommand(t)}`; };
   if (linked) {
     // Цель открыта или ссылка битая — writeSecretFiles отказывает (linkedDir): sync пропускает цель, которой нужны эти секреты
     if (targetWhy) problems.push(`${dir}${target ? ` → ${slash(target)}` : ""}: ${targetWhy}; пока так, miksy sync туда не пишет и цели, которым нужны эти секреты, может пропускать («ОШИБКА (цель пропущена): файлы секретов не записаны …»)${target ? `. Это ссылка: miksy права её цели не меняет, закройте вручную${SHELL}: ${closeCommand(target)}` : ""}`);

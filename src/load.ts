@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { canonical, child, fold, homeDir, inside, sameKey, samePath, slash, driveRoot, expandHome, treeSlash, trimSlash } from "./paths";
+import { canonical, child, fold, homeDir, inside, sameKey, samePath, slash, driveRoot, expandHome, treeSlash, trimSlash, realPath } from "./paths";
 import { nakedInText, nakedSecrets, skillFileKind, textFile } from "./secrets";
 import { gitSpawn } from "./git";
 import { agentId } from "./agentid";
@@ -327,7 +327,7 @@ const similar = (a: string, b: string) => {
 };
 
 // Корни из строки workspace (один корень в корне дерева) или готовый список
-const asRoots = (workspace: string | Root[]): Root[] => (typeof workspace === "string" ? [{ path: slash(realpathSync.native(workspace)), tree: "" }] : workspace);
+const asRoots = (workspace: string | Root[]): Root[] => (typeof workspace === "string" ? [{ path: slash(realPath(workspace)), tree: "" }] : workspace);
 
 // Слои дерева, которые на этой машине ни к чему не применяются (нет такого каталога ни в одном корне).
 // Проверяется только та часть дерева, куда смонтированы корни этой машины: раздел, над которым нет
@@ -779,7 +779,7 @@ export function listProjects(workspace: string | Root[], extra: string[] = [], w
   const others = extra
     .map(slash)
     .filter((p) => existsSync(p))
-    .flatMap((p) => { try { return [slash(realpathSync.native(p))]; } catch { return []; } })
+    .flatMap((p) => { try { return [slash(realPath(p))]; } catch { return []; } })
     .filter((p) => { const at = locate(p, live); return !!at && at.rel !== "" && !serviceDir(p) && ![...repos].some((r) => under(p, r)); });
   const all = [...new Set([...repos, ...others])].sort();
   const isAncestor = (a: string) => all.some((b) => under(b, a));
@@ -800,7 +800,7 @@ export function findProject(path: string, workspace: string | Root[]): Project {
     const away = locate(abs, roots)?.root;
     throw new Error(`${abs}: каталога нет${away && !rootExists(away) ? ` — корень ${away.path} недоступен (${away.away ?? "каталога нет"})` : ""}`);
   }
-  const start = slash(realpathSync.native(given));
+  const start = slash(realPath(given));
   const at = locate(start, roots);
   if (!at) throw new Error(`${start} вне workspace ${roots.map((r) => r.path).join(", ")}`);
   const ws = at.root.path;

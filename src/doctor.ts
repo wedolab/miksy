@@ -1,5 +1,5 @@
 // miksy doctor — что разошлось между слоями и тем, что лежит на диске. Только чтение.
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Adapter } from "./adapter";
 import { type Action, plan, verifyMerges } from "./apply";
@@ -10,7 +10,7 @@ import { splitInstructions } from "./instructions";
 import { blocksOf as blocksWithMachine, machineId, machineUnknown } from "./machineid";
 import { emptyState, ManifestError, type Manifest, type TargetState, otherOwners, splitState, strandedPaths } from "./manifest";
 import type { Move } from "./relocate";
-import { fold, pathKey, quoteArg, slash } from "./paths";
+import { fold, pathKey, quoteArg, slash, realPath } from "./paths";
 import { foreignMcp, foreignSkills } from "./foreign";
 import { connectHint, detectAgents } from "./agentid";
 import { agentsFor, allProjects, allTargets, branchNotes, clashNotes, formerGroups, globalTarget, groupRulesDelivered, ledgerSkills, listGroups, literalFindings, loadManifestMoved, movesText, nestedNotes, outsideRoots, READERS, stranded, renderFor, rootedTargets, rootedText, isMainRoot, rootNotes, type TargetSpec, targetId, targetKey, unavailable, unprotectedSecrets, unsyncedGroups, workspaceRepoNote } from "./registry";
@@ -214,7 +214,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   // Ссылка local/secrets — одной строкой, в «Файлах секретов» (там и что делает sync); здесь — без повтора (выпуск 0.2.3, A7)
   // Путь — как записан и через настоящий путь local/ (local/ сама — ссылка; рецензия 9a, №8)
   const secretsLinks = [slash(secretsDir())];
-  try { secretsLinks.push(slash(join(realpathSync(dirname(secretsDir())), "secrets"))); } catch { /* local/ нет */ }
+  try { secretsLinks.push(slash(join(realPath(dirname(secretsDir())), "secrets"))); } catch { /* local/ нет */ }
   const aboutSecrets = (l: string) => secretsLinks.some((p) => fold(l).startsWith(fold(`${p} →`)) || fold(l).startsWith(fold(`${p}:`)));
   for (const l of localAccess.links) if (!aboutSecrets(l)) permissions.push({ agent: "—", target: "local/", detail: l });
 
