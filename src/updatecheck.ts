@@ -1,6 +1,6 @@
 // Напоминание о новой версии miksy (круг 12o). Пользователь работает с miksy через агента и за выпусками не следит: sync,
-// doctor и setup последней строкой говорят, что вышла новая версия, — человеку и агенту сразу (агент встроенным skill
-// знает, что сказать и что без согласия update не запускать). Сам miksy не обновляется.
+// doctor и setup последней строкой говорят, что вышла новая версия. Строка обращается к человеку (решение владельца,
+// 12o-2); агент её передаёт — правило для агента во встроенном skill miksy. Сам miksy не обновляется.
 // Проверка — `git ls-remote` удалённого репо движка (как update --check, без fetch), синхронно внутри команды и не чаще
 // раза в сутки: время и найденный выпуск — в local/state/update-check.json (не учёт: удалить можно). Таймаут 3 с; без
 // сети, с ошибкой, медленно — молча, код возврата не меняется. Предел: при потере пакетов git убит через 3 с, а его
@@ -112,6 +112,6 @@ export function updateNotice(o: { engine?: string; config?: string } = {}): stri
     const release = cache!.release;
     if (!release || compareVersions(release, current) <= 0) return null;
     const skipped = cache!.versions.filter((v) => compareVersions(v, current) > 0).length;
-    return `Новая версия miksy: ${release} (у вас ${current}${skipped > 1 ? `, пропущено версий: ${skipped}` : ""}). Обновить: miksy update — покажет, что изменилось, и спросит. Агенту: предложите это пользователю, сами не запускайте.`;
+    return `Вышла новая версия miksy: ${release} (у вас ${current}${skipped > 1 ? `, пропущено версий: ${skipped}` : ""}). Обновите: miksy update — покажет, что изменилось, и спросит согласия.`;
   } catch { return null; }
 }

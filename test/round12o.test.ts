@@ -46,7 +46,7 @@ describe("12o: строка о новой версии", () => {
     const e = fakeEngine("0.8.0"), c = config();
     fake(ls("0.11.0", ["0.8.0", "0.9.0", "0.10.0", "0.11.0"]));
     const n = updateNotice({ engine: e, config: c });
-    expect(n).toBe("Новая версия miksy: 0.11.0 (у вас 0.8.0, пропущено версий: 3). Обновить: miksy update — покажет, что изменилось, и спросит. Агенту: предложите это пользователю, сами не запускайте.");
+    expect(n).toBe("Вышла новая версия miksy: 0.11.0 (у вас 0.8.0, пропущено версий: 3). Обновите: miksy update — покажет, что изменилось, и спросит согласия.");
     expect(calls).toBe(1);
     expect(JSON.parse(readFileSync(join(c, "local", "state", "update-check.json"), "utf8"))).toEqual({ checked: "2026-12-01T10:00:00.000Z", release: "0.11.0", versions: ["0.9.0", "0.10.0", "0.11.0"] });
     // В пределах суток — из кэша, без сети
@@ -62,7 +62,7 @@ describe("12o: строка о новой версии", () => {
   test("одна версия — без «пропущено»; у вас последняя — строки нет, кэш пишется", () => {
     const c = config();
     fake(ls("0.11.0", ["0.10.0", "0.11.0"]));
-    expect(updateNotice({ engine: fakeEngine("0.10.0"), config: c })).toBe("Новая версия miksy: 0.11.0 (у вас 0.10.0). Обновить: miksy update — покажет, что изменилось, и спросит. Агенту: предложите это пользователю, сами не запускайте.");
+    expect(updateNotice({ engine: fakeEngine("0.10.0"), config: c })).toBe("Вышла новая версия miksy: 0.11.0 (у вас 0.10.0). Обновите: miksy update — покажет, что изменилось, и спросит согласия.");
     const c2 = config();
     expect(updateNotice({ engine: fakeEngine("0.11.0"), config: c2 })).toBeNull();
     expect(existsSync(join(c2, "local", "state", "update-check.json"))).toBe(true);
@@ -80,7 +80,7 @@ describe("12o: строка о новой версии", () => {
     fake(ls("0.9.0", ["0.9.0"]));
     updateNotice({ engine: e, config: c2 });
     fake(null, Date.parse("2026-12-01T10:00:00Z") + 2 * DAY);
-    expect(updateNotice({ engine: e, config: c2 })).toContain("Новая версия miksy: 0.9.0 (у вас 0.8.0)");
+    expect(updateNotice({ engine: e, config: c2 })).toContain("Вышла новая версия miksy: 0.9.0 (у вас 0.8.0)");
   });
 
   test("не проверяют: ветка main и своя, отдельный коммит, не git-клон, CI, update_check: false; битый кэш — заново", () => {
@@ -138,16 +138,16 @@ describe("12o: строка — последней в выводе sync и docto
     const s = run(["sync", "--global"], answer);
     expectCode(s, 0);
     const last = (out: string) => out.trimEnd().split("\n").at(-1);
-    expect(last(s.out), said(s)).toBe("Новая версия miksy: 0.11.0 (у вас 0.8.0, пропущено версий: 2). Обновить: miksy update — покажет, что изменилось, и спросит. Агенту: предложите это пользователю, сами не запускайте.");
+    expect(last(s.out), said(s)).toBe("Вышла новая версия miksy: 0.11.0 (у вас 0.8.0, пропущено версий: 2). Обновите: miksy update — покажет, что изменилось, и спросит согласия.");
     const d = run(["doctor"], answer);
-    expect(last(d.out), said(d)).toStartWith("Новая версия miksy: 0.11.0");
+    expect(last(d.out), said(d)).toStartWith("Вышла новая версия miksy: 0.11.0");
     const dry = run(["sync", "--global", "--dry-run"], answer);
-    expect(dry.out).not.toContain("Новая версия miksy");
+    expect(dry.out).not.toContain("новая версия miksy");
     // Нет новой — ничего, а вывод тот же, что без проверки
     const e2 = stableEngine("0.11.0");
     const plain = Bun.spawnSync([process.execPath, join(e2, "src", "cli.ts"), "sync", "--global"], { cwd: f.dir, stdin: "ignore", stdout: "pipe", stderr: "pipe",
       env: { ...process.env, MIKSY_CONFIG: f.config, HOME: f.home, USERPROFILE: f.home, MIKSY_TEST_LSREMOTE: answer, GITHUB_ACTIONS: "", CI: "" } });
-    expect(plain.stdout.toString()).not.toContain("Новая версия");
+    expect(plain.stdout.toString()).not.toContain("новая версия");
     expect(plain.exitCode).toBe(0);
   }, 120000);
 });
