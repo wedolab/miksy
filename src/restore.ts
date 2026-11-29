@@ -23,6 +23,8 @@ import { agentId } from "./agentid";
 import { UsageError } from "./args";
 import type { Ask } from "./ask";
 import { configRoot, loadMachine } from "./load";
+import { anyHomePath } from "./agentdirs";
+import type { Machine } from "./types";
 import { files } from "./plural";
 import { Cancelled } from "./commands";
 import { linkIsDir, resetLinkKinds } from "./setup";
@@ -114,7 +116,8 @@ function sameBytes(a: string, b: string): boolean {
   try { return readFileSync(a).equals(readFileSync(b)); } catch { return false; }
 }
 
-export function planRestore(copy: string, home: string): Plan {
+// place — где файл копии на этой машине (папка настроек агента не стандартная — src/agentdirs.ts, круг 12m)
+export function planRestore(copy: string, home: string, place: (rel: string) => string = (rel) => join(home, rel)): Plan {
   const plan: Plan = { copy, add: [], overwrite: [], same: [], blocked: [], skipped: [], notRestored: [], home: null };
   const items: Item[] = [];
   // Папку или файл копии не прочитать (права) — «не вернётся» с причиной, остальное — дальше (как прежняя команда)
@@ -128,7 +131,7 @@ export function planRestore(copy: string, home: string): Plan {
       let st: ReturnType<typeof lstatSync>;
       try { st = lstatSync(src); } catch { plan.blocked.push({ rel: r, src, why: unreadable }); continue; }
       const rh = homeAgent()?.restoreHome;
-      if (!rel && rh && name === rh.file) { plan.home = rh.plan(src, join(home, rh.file)); continue; }
+      if (!rel && rh && name === rh.file) { plan.home = rh.plan(src, place(rh.file)); continue; }
       const isDir = st.isDirectory() && !st.isSymbolicLink();
       if (agentPath(r) && notRestored(r, !isDir)) { plan.notRestored.push(isDir ? r + "/" : r); continue; }
       if (st.isDirectory() && !st.isSymbolicLink()) {
@@ -151,7 +154,7 @@ export function planRestore(copy: string, home: string): Plan {
   for (const i of links) i.link!.dir = win ? linkIsDir(i.src, links) : null;
 
   for (const item of items) {
-    const t = join(home, item.rel);
+    const t = place(item.rel);
     let here: ReturnType<typeof lstatSync> | null = null;
     try { here = lstatSync(t); } catch { /* нет */ }
     let dirHere = false;
@@ -250,10 +253,10 @@ export type Result = { done: string[]; failed: { rel: string; why: string }[]; r
 export type Ops = { rename: (from: string, to: string) => void };
 
 // Вернуть по плану; save(t) — бэкап затираемого файла до записи (путь копии или undefined)
-export function applyRestore(plan: Plan, home: string, save: (path: string) => string | void, ops: Ops = { rename: renameSync }): Result {
+export function applyRestore(plan: Plan, home: string, save: (path: string) => string | void, ops: Ops = { rename: renameSync }, place: (rel: string) => string = (rel) => join(home, rel)): Result {
   const res: Result = { done: [], replacedLinks: [], failed: plan.blocked.map((b) => ({ rel: b.rel, why: b.why === "на этом месте папка" ? "на этом месте папка: посмотрите, что в ней; не нужна — удалите или переименуйте её" : b.why })) };
   for (const item of [...plan.add, ...plan.overwrite]) {
-    const t = join(home, item.rel);
+    const t = place(item.rel);
     try {
       // Файл копии — прочитать до всего остального: не прочитать — на месте ничего не трогаем
       let data: Buffer | null = null;
@@ -381,7 +384,11 @@ export function runRestore(arg: string | undefined, flags: Record<string, string
     return 1;
   }
 
-  const plan = planRestore(picked.copy, home);
+  // Папки настроек агентов не стандартные (CODEX_HOME и т. п.) — копия возвращается туда, где агент читает
+  let dirs: Machine["agentDirs"];
+  try { dirs = loadMachine(config).agentDirs; } catch { /* machine.yaml нет — стандартные места */ }
+  const place = (rel: string) => anyHomePath({ home, agentDirs: dirs }, rel);
+  const plan = planRestore(picked.copy, home, place);
   const c = plan.home;
   const rh = homeAgent()?.restoreHome;
   // Записи проектов агента, записанные miksy, ещё в домашнем файле (Claude: серверы проектов в ~/.claude.json): перенос —
@@ -422,8 +429,8 @@ export function runRestore(arg: string | undefined, flags: Record<string, string
     if (!ask.yes("Вернуть?", false)) throw new Cancelled();
   }
   const saver = exactSaver(config, home);
-  const res = applyRestore(plan, home, saver.save);
-  const cl: { added: HomeItem[]; error?: string } = c && rh && !c.problem ? rh.apply(c, join(home, rh.file), saver.save) : { added: [] };
+  const res = applyRestore(plan, home, saver.save, undefined, place);
+  const cl: { added: HomeItem[]; error?: string } = c && rh && !c.problem ? rh.apply(c, place(rh.file), saver.save) : { added: [] };
   log("");
   if (res.done.length) log(`✓ вернулось: ${files(res.done.length)}`);
   if (cl.added.length && rh) log(rh.added(cl.added));

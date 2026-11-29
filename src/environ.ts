@@ -9,6 +9,7 @@ import type { Os } from "./types";
 import { agentId } from "./agentid";
 import { ADAPTERS } from "./agents";
 import type { Adapter } from "./adapter";
+import { dirNote, resolveAgentDirs } from "./agentdirs";
 
 type Env = Record<string, string | undefined>;
 
@@ -20,6 +21,7 @@ export interface EnvInput {
   agents: string[]; // агенты машины: переменные каталогов настроек — только их
   engine: string;
   config: string; // конфигурация, с которой работает этот запуск
+  setting?: Record<string, string>; // local/machine.yaml agent_dirs (круг 12m)
 }
 
 // Программы, у которых вторая установка путает: Bun (команда miksy и мосты), агенты (адаптер: program), команды
@@ -94,15 +96,17 @@ export function environment(i: EnvInput): string[] {
     if (note) notes.push(note);
   }
 
-  // Переменные, меняющие, где агент ищет настройки (адаптер: envVars): replace — агент читает только оттуда; иначе —
-  // дополнительный конфиг поверх стандартного
+  // Папки настроек агентов не в стандартном месте (src/agentdirs.ts; круг 12m): где агент читает — miksy пишет туда;
+  // расхождения окна, постоянной переменной и local/machine.yaml — справкой. Проблемы (папки нет, относительный путь) —
+  // в doctor отдельно
+  const dirs = resolveAgentDirs({ agents: i.agents, setting: i.setting ?? {}, env: i.env, os: i.os, home: i.home });
+  for (const [id, d] of Object.entries(dirs.dirs)) if (!d.missing) notes.push(dirNote(id, d));
+  notes.push(...dirs.notes);
+  // Дополнительный конфиг агента поверх стандартного (адаптер: envVars)
   for (const v of Object.values(ADAPTERS).filter((a) => i.agents.map(agentId).includes(a.id)).flatMap((a) => a.envVars ?? [])) {
     const value = i.env[v.name];
     if (!value) continue;
-    if (v.replace) {
-      if (same(value, v.std(i.home))) continue;
-      notes.push(`${v.name}=${slash(value)}: ${v.title} читает настройки из ${tilde(v.dir?.(value) ?? value)}, а miksy пишет в стандартный ${tilde(v.stdDir?.(i.home) ?? v.std(i.home))} — настройки miksy агент не увидит`);
-    } else notes.push(`${v.name}=${slash(value)}: ${v.title} читает этот конфиг поверх ${tilde(v.over!(i.home))} — его ключи перекрывают настройки miksy`);
+    notes.push(`${v.name}=${slash(value)}: ${v.title} читает этот конфиг поверх ${tilde(v.over(i.home))} — его ключи перекрывают настройки miksy`);
   }
 
   // Конфигурация задана явно (MIKSY_CONFIG или ~/.miksy), а рядом с движком лежит другая

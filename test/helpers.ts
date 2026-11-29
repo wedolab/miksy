@@ -32,10 +32,11 @@ export function cliFixture(opts: { agents?: string[]; projects?: string[]; built
     mkdirSync(`${ws}/${p}`, { recursive: true });
     gitInit(`${ws}/${p}`);
   }
-  const run = (args: string[], o: { cwd?: string; stdin?: string } = {}) => {
+  // env — дополнительные переменные запуска (круг 12m: папки настроек агентов)
+  const run = (args: string[], o: { cwd?: string; stdin?: string; env?: Record<string, string> } = {}) => {
     const r = Bun.spawnSync([process.execPath, CLI, ...args], {
       cwd: o.cwd ?? dir,
-      env: { ...process.env, MIKSY_CONFIG: config, HOME: home, USERPROFILE: home },
+      env: { ...process.env, MIKSY_CONFIG: config, HOME: home, USERPROFILE: home, ...o.env },
       stdin: o.stdin === undefined ? "ignore" : Buffer.from(o.stdin),
       stdout: "pipe",
       stderr: "pipe",

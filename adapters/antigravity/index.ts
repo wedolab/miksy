@@ -38,7 +38,8 @@ export const antigravity: Adapter = {
   // Агент бывает только в редакторе (Zed) — без команды в PATH, с каталогом настроек
   detect: { commands: ["agy", "antigravity"], dirs: [".gemini/antigravity-cli", ".gemini/antigravity-ide", ".gemini/antigravity"] },
   program: { name: "Antigravity (agy)", commands: ["agy"] },
-  envVars: [{ name: "GEMINI_CLI_HOME", title: "Antigravity", std: (h) => h, replace: true, dir: (v) => join(v, ".gemini"), stdDir: (h) => join(h, ".gemini") }],
+  // GEMINI_CLI_HOME Antigravity не читает (круг 12m: строки нет в agy 1.5.9 и 1.5.14 и в Antigravity IDE на Windows и macOS;
+  // agy 1.5.14 с ней берёт MCP из ~/.gemini) — папка настроек всегда ~/.gemini
   homeSkillsDir: ".gemini/config/skills",
   teamImport: true,
   teamScan: { roots: [".gemini"], priority: { ".gemini/skills": 4 } },

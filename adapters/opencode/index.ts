@@ -36,6 +36,7 @@ const ROOT_CONFIGS = ["opencode.json", "opencode.jsonc"];
 // pathKey, а не samePath: битая ссылка на пути (.opencode → удалённый каталог) не роняет рендер,
 // а даёт логический ключ; запись по такому пути отвергнет ядро (конфликт цели)
 import { fold, pathKey, slash } from "../../src/paths";
+import { homePath } from "../../src/agentdirs";
 const isOwned = (abs: string, ctx?: RenderContext) =>
   !!ctx?.ownedFiles.some((f) => fold(pathKey(f)) === fold(pathKey(abs)));
 
@@ -46,10 +47,12 @@ export const opencode: Adapter = {
   program: { name: "opencode", commands: ["opencode"] },
   programMajor: opencodeMajor,
   programNote: (exe, shown) => (opencodeMajor(exe) === 1 ? `opencode ${shown} — версия 1.x, а miksy пишет настройки в формате opencode 2.x: обновите opencode` : null),
+  // XDG_CONFIG_HOME (проверено вживую 2.1.4, круг 12m): настройки — из <папка>/opencode (opencode.json, AGENTS.md,
+  // skills), ~/.config/opencode не читается. Данные и журнал — по XDG_DATA_HOME, от неё не зависят
+  configDir: { env: "XDG_CONFIG_HOME", parts: { ".config/opencode": "opencode" } },
   envVars: [
-    { name: "XDG_CONFIG_HOME", title: "opencode", std: (h) => join(h, ".config"), replace: true, dir: (v) => join(v, "opencode"), stdDir: (h) => join(h, ".config", "opencode") },
-    { name: "OPENCODE_CONFIG", title: "opencode", std: () => "", replace: false, over: (h) => join(h, ".config", "opencode") },
-    { name: "OPENCODE_CONFIG_DIR", title: "opencode", std: () => "", replace: false, over: (h) => join(h, ".config", "opencode") },
+    { name: "OPENCODE_CONFIG", title: "opencode", over: (h) => join(h, ".config", "opencode") },
+    { name: "OPENCODE_CONFIG_DIR", title: "opencode", over: (h) => join(h, ".config", "opencode") },
   ],
   homeSkillsDir: ".config/opencode/skills",
   collections: [".opencode/skills"],
@@ -87,7 +90,7 @@ export const opencode: Adapter = {
   },
 
   current: (target, machine) =>
-    target.scope === "global" ? currentGlobal(machine.home) : currentProject(target.dir, machine.home),
+    target.scope === "global" ? currentGlobal(machine.home, homePath(machine, "opencode", ".config/opencode")) : currentProject(target.dir, machine.home),
 
   render(cfg, target, machine, ctx) {
     const files: RenderedFile[] = [];
@@ -99,7 +102,7 @@ export const opencode: Adapter = {
     // Инструкции, глобально: ~/.config/opencode/AGENTS.md (персональный, не коммитится)
     if (cfg.instructions.length && isGlobal) {
       files.push({ base: "home", path: ".config/opencode/AGENTS.md", mode: "own", content: `${HEADER(cfg.layers)}\n\n${body()}\n` });
-      for (const { path, cfg: c } of configsOf(join(machine.home, ".config", "opencode")))
+      for (const { path, cfg: c } of configsOf(homePath(machine, "opencode", ".config/opencode")))
         if ((c.instructions ?? []).length)
           warnings.push(`инструкции opencode: ${path} подключает файлы через instructions — они загрузятся ПОВЕРХ нового AGENTS.md; после проверки убрать (миграция без удаления)`);
     }
@@ -146,7 +149,7 @@ export const opencode: Adapter = {
     if (isGlobal) {
       if (!hasMcp) return done({ files, warnings });
       const candidates = [".config/opencode/opencode.json", ".config/opencode/opencode.jsonc"];
-      const existing = candidates.filter((p) => existsSync(join(anchor, p)));
+      const existing = candidates.filter((p) => existsSync(homePath(machine, "opencode", p)));
       if (existing.length > 1)
         warnings.push(`mcp opencode: несколько конфигов (${existing.join(", ")}) — miksy сливает в ${existing[0]}; ${existing[1]} тоже загрузится — позже, и его серверы с теми же именами перекроют серверы miksy`);
       const path = existing[0] ?? candidates[0];

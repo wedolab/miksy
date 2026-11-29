@@ -8,6 +8,7 @@ import { bunPlaces, environment, installs } from "../src/environ";
 import { opencodeMajor } from "../adapters/opencode/version";
 import { canonical } from "../src/paths";
 import { cliFixture, CLI, put, expectCode } from "./helpers";
+import { agentDirSys, resetAgentDirsCache } from "../src/agentdirs";
 
 const win = process.platform === "win32";
 const os = win ? "windows" as const : process.platform === "darwin" ? "macos" as const : "linux" as const;
@@ -94,15 +95,28 @@ describe("окружение: несколько установок", () => {
 });
 
 describe("окружение: каталоги настроек агентов и конфигурация", () => {
-  test("переменная уводит каталог агента — агент не увидит настройки miksy; стандартное значение и чужой агент — молча", () => {
+  // Круг 12m: папка агента не стандартная — miksy пишет туда (src/agentdirs.ts); GEMINI_CLI_HOME Antigravity не читает
+  test("переменная уводит папку агента — miksy пишет туда; стандартное значение, чужой агент и GEMINI_CLI_HOME — молча", () => {
     const b = box();
-    const notes = b.input({ PATH: "", CODEX_HOME: `${b.dir}/codex-home`, CLAUDE_CONFIG_DIR: `${b.home}/.claude`, XDG_CONFIG_HOME: `${b.dir}/xdg`, OPENCODE_CONFIG: `${b.dir}/oc.json`, GEMINI_CLI_HOME: `${b.dir}/g` }, ["codex", "opencode"]);
-    expect(notes).toEqual([
-      `CODEX_HOME=${b.dir}/codex-home: Codex читает настройки из ${b.dir}/codex-home, а miksy пишет в стандартный ~/.codex — настройки miksy агент не увидит`,
-      `XDG_CONFIG_HOME=${b.dir}/xdg: opencode читает настройки из ${b.dir}/xdg/opencode, а miksy пишет в стандартный ~/.config/opencode — настройки miksy агент не увидит`,
-      `OPENCODE_CONFIG=${b.dir}/oc.json: opencode читает этот конфиг поверх ~/.config/opencode — его ключи перекрывают настройки miksy`,
-    ]);
-    expect(b.input({ PATH: "", XDG_CONFIG_HOME: `${b.home}/.config`, CODEX_HOME: `${b.home}/.codex` })).toEqual([]);
+    for (const d of ["codex-home", "xdg"]) mkdirSync(`${b.dir}/${d}`);
+    const env = { PATH: "", CODEX_HOME: `${b.dir}/codex-home`, CLAUDE_CONFIG_DIR: `${b.home}/.claude`, XDG_CONFIG_HOME: `${b.dir}/xdg`, OPENCODE_CONFIG: `${b.dir}/oc.json`, GEMINI_CLI_HOME: `${b.dir}/g` };
+    // Постоянная переменная Windows — то же значение (поддельный реестр)
+    const was = agentDirSys.registry;
+    agentDirSys.registry = (n) => (env as Record<string, string>)[n] ?? null;
+    resetAgentDirsCache();
+    try {
+      const src = (v: string) => (win ? `${v}, постоянная переменная` : v);
+      expect(b.input(env, ["codex", "opencode", "antigravity"])).toEqual([
+        `Codex читает настройки из ${b.dir}/codex-home (${src("CODEX_HOME")}) — miksy пишет туда`,
+        `opencode читает настройки из ${b.dir}/xdg/opencode (${src("XDG_CONFIG_HOME")}) — miksy пишет туда`,
+        `OPENCODE_CONFIG=${b.dir}/oc.json: opencode читает этот конфиг поверх ~/.config/opencode — его ключи перекрывают настройки miksy`,
+      ]);
+      mkdirSync(`${b.home}/.codex`); mkdirSync(`${b.home}/.config`);
+      const std = { PATH: "", XDG_CONFIG_HOME: `${b.home}/.config`, CODEX_HOME: `${b.home}/.codex` };
+      agentDirSys.registry = (n) => (std as Record<string, string>)[n] ?? null;
+      resetAgentDirsCache();
+      expect(b.input(std)).toEqual([]);
+    } finally { agentDirSys.registry = was; resetAgentDirsCache(); }
   });
 
   test("MIKSY_CONFIG, а рядом с движком другая конфигурация — какая используется", () => {
@@ -124,8 +138,9 @@ describe("окружение: каталоги настроек агентов �
       return { code: r.exitCode, out: r.stdout.toString() };
     };
     const before = run({});
-    const r = run({ CODEX_HOME: `${f.dir}/elsewhere` });
-    expect(r.out).toMatch(/Справочно:[\s\S]*Окружение \(\d+\) — только сведения, miksy здесь ничего не меняет:\n(  .*\n)*  CODEX_HOME=.*elsewhere: Codex читает настройки из/);
+    mkdirSync(`${f.dir}/elsewhere`);
+    const r = run(win ? { MIKSY_TEST_REGISTRY: JSON.stringify({ CODEX_HOME: `${f.dir}/elsewhere` }) } : { CODEX_HOME: `${f.dir}/elsewhere` });
+    expect(r.out).toMatch(/Справочно:[\s\S]*Окружение \(\d+\) — только сведения, miksy здесь ничего не меняет:\n(  .*\n)*  Codex читает настройки из .*elsewhere \(CODEX_HOME.*\) — miksy пишет туда/);
     expectCode(r, before.code);
     expect(r.out.match(/Проблем: \d+|Всё синхронизировано/)?.[0]).toBe(before.out.match(/Проблем: \d+|Всё синхронизировано/)?.[0]);
   }, 60000);

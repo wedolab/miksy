@@ -24,6 +24,7 @@ import { readJsoncText } from "./jsonc";
 import { blockHash, splitInstructions } from "./instructions";
 import { MIN as MASK_MIN } from "./mask";
 import { count } from "./plural";
+import { wasDirs } from "./agentdirs";
 
 // Где каждый агент сам находит skills проекта (адаптер: skillDirs)
 export const READERS: Record<AgentId, string[]> = Object.fromEntries(Object.values(ADAPTERS).filter((a) => a.skillDirs).map((a) => [a.id, a.skillDirs!]));
@@ -630,6 +631,10 @@ export function loadManifestMoved(machine: Machine, groups?: Group[]): { manifes
     for (const r of known) memo[rootMemoryKey(r.given!)] = r.path;
     manifest.roots = Object.fromEntries(Object.entries(memo).filter(([k]) => roots.some((r) => r.given && rootMemoryKey(r.given) === k)));
   }
+  // Папки настроек агентов, куда miksy писал раньше (круг 12m): корни записи плана — снять записанное там по учёту
+  const was = wasDirs(manifest);
+  if (Object.keys(was).length) machine.agentDirsWas = was;
+  else delete machine.agentDirsWas;
   return { manifest, moves, rootsChanged: JSON.stringify(manifest.roots ?? {}) !== before };
 }
 

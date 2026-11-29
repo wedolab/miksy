@@ -96,3 +96,31 @@ export function rewriteAgents(source: string, items: string[]): string {
     throw new Error("local/machine.yaml: agents не изменить строками — поправьте файл вручную");
   return after;
 }
+
+// Новый текст machine.yaml: agent_dirs = dirs (miksy agent dir; круг 12m) — блочным объектом «агент: папка» на месте
+// прежнего ключа (комментарий строки ключа остаётся), пустой — ключ убирается. Остальной файл — как был
+export function rewriteDirs(source: string, dirs: Record<string, string>): string {
+  const key = "agent_dirs";
+  return keepBom(source, (text) => {
+    const eol = text.includes("\r\n") ? "\r\n" : "\n";
+    const lines = text.split(/\r?\n/);
+    const doc = (parseYaml(text) ?? {}) as Record<string, unknown>;
+    const r = keyRegion(lines, key, true);
+    if (!r && key in doc) throw new Error(`local/machine.yaml: ${key} не изменить строками — поправьте файл вручную`);
+    const entries = Object.entries(dirs);
+    const comment = r ? lines[r.at].slice(r.head).match(/(^|\s)#.*$/)?.[0]?.trim() : undefined;
+    const block = [`${key}:${comment ? ` ${comment}` : ""}`, ...entries.map(([k, v]) => `  ${plainText(k)}: ${JSON.stringify(v)}`)];
+    let next: string[];
+    if (!r) {
+      if (!entries.length) return text;
+      const tail = lines.length && lines[lines.length - 1] === "" ? 1 : 0;
+      next = [...lines.slice(0, lines.length - tail), ...block, ""];
+    } else next = [...lines.slice(0, r.at), ...(entries.length ? block : []), ...lines.slice(r.end)];
+    const after = next.join(eol);
+    let parsed: Record<string, unknown>;
+    try { parsed = (parseYaml(after) ?? {}) as Record<string, unknown>; } catch { parsed = {}; }
+    if (restOf(parsed, key) !== restOf(doc, key) || !same(parsed[key] ?? {}, entries.length ? dirs : {}))
+      throw new Error(`local/machine.yaml: ${key} не изменить строками — поправьте файл вручную`);
+    return after;
+  });
+}

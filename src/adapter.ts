@@ -122,10 +122,13 @@ export interface Adapter {
   programNote?(exe: string, shown: string): string | null;
   // Основная версия программы для сводки установок («(2.x)») — если её можно узнать, не запуская программу
   programMajor?(exe: string): number | null;
-  // Переменные окружения, меняющие, где агент ищет настройки. replace — читает только оттуда (std — стандартный
-  // каталог, куда пишет miksy; dir/stdDir — каталог настроек по значению, если не само значение); иначе —
-  // дополнительный конфиг поверх over(home)
-  envVars?: { name: string; title: string; std(home: string): string; replace: boolean; dir?(value: string): string; stdDir?(home: string): string; over?(home: string): string }[];
+  // Переменные окружения с дополнительным конфигом агента поверх over(home): его ключи перекрывают настройки miksy
+  // (справка doctor)
+  envVars?: { name: string; title: string; over(home: string): string }[];
+  // Папка настроек агента, которую задаёт переменная окружения (круг 12m; src/agentdirs.ts): env — имя переменной;
+  // parts — что из путей «от ~» переезжает куда внутри папки (".codex" → "" — ~/.codex/x становится <папка>/x);
+  // creates — агент сам создаёт папку при первом запуске (текст совета, когда её нет)
+  configDir?: { env: string; parts: Record<string, string>; creates?: boolean };
   // Глобальный каталог skills агента (относительно ~): doctor ищет в нём чужие регистрации
   homeSkillsDir?: string;
   // Импорт командных skills проекта проверен для агента

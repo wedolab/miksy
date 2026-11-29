@@ -76,13 +76,17 @@ export const COMMANDS: Record<string, Spec> = {
       if ("dry-run" in f && p.length !== 2) throw new UsageError("--dry-run — для miksy mcp off <имя> и miksy mcp on <имя>");
     },
   },
-  // agent [add|remove <имя>]: подключить и отключить агента (круг 12j)
+  // agent [add|remove <имя>]: подключить и отключить агента (круг 12j); agent dir <имя> [<путь>|standard|--unset] —
+  // папка настроек агента (круг 12m)
   agent: {
-    bool: ["dry-run", "yes", "force"], positional: [0, 2],
+    bool: ["dry-run", "yes", "force", "unset"], positional: [0, 3],
     check: (f, p) => {
-      const usage = "использование: miksy agent  |  miksy agent add <имя>  |  miksy agent remove <имя>";
-      if (p.length && p[0] !== "add" && p[0] !== "remove") throw new UsageError(usage);
+      const usage = "использование: miksy agent  |  miksy agent add <имя>  |  miksy agent remove <имя>  |  miksy agent dir <имя> [<путь>|standard|--unset]";
+      if (p.length && p[0] !== "add" && p[0] !== "remove" && p[0] !== "dir") throw new UsageError(usage);
       if (p.length === 1) throw new UsageError(`miksy agent ${p[0]} <имя> — укажите агента`);
+      if (p.length === 3 && p[0] !== "dir") throw new UsageError(usage);
+      if ("unset" in f && (p[0] !== "dir" || p.length === 3)) throw new UsageError("--unset — для miksy agent dir <имя> без пути: убрать настройку папки из local/machine.yaml");
+      if (p[0] === "dir" && p.length === 2 && !("unset" in f) && ("dry-run" in f || "yes" in f)) throw new UsageError("--dry-run и --yes — для miksy agent dir <имя> <путь> (или --unset)");
       if (!p.length && ("dry-run" in f || "yes" in f || "force" in f)) throw new UsageError("--dry-run, --yes и --force — для miksy agent add <имя> и miksy agent remove <имя>");
       if ("force" in f && p[0] !== "remove") throw new UsageError("--force — только для miksy agent remove (убрать и правленные вручную файлы, бэкап будет)");
     },

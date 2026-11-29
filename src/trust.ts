@@ -14,6 +14,7 @@ import { configRoot } from "./load";
 import { parseToml, removeField, removeTables, tableSections, tomlValue } from "./toml";
 import { type Move, movePath } from "./relocate";
 import { ADAPTERS } from "./agents";
+import { homePath, homeRoots } from "./agentdirs";
 
 // Политика доверия проектов (решение 2026-10-27). Miksy — единственный «диалог доверия» (Zed его не
 // показывает): по умолчанию доверие агентов с доверием проектам (адаптер: trust — Claude, Codex) ставится цели, куда miksy доставил конфигурацию
@@ -373,12 +374,12 @@ export function trustPlan(result: RenderResult, target: Target, machine: Machine
   if (target.scope !== "project" || !spec) return { actions: out, missing, advice };
   const a = agent as TrustAgent;
   const clean = result.clean === true;
-  const file = slash(join(machine.home, spec.file));
+  const file = homePath(machine, a, spec.file);
   const format = spec.format;
   let trusted = false;
   try {
     const { text, doc } = readTrust(file, format);
-    const roots = [canonical(machine.home)];
+    const roots = homeRoots(machine, a);
     const refusal = escapes(file, ...roots) || (protectedBy(file) ? "конфиг доверия отслеживается git" : null);
     // false в machine.yaml окончателен; слой только запрещает (false) или разрешает исполняемые настройки (true)
     const fromLayer = result.trust?.[a];
@@ -515,8 +516,20 @@ export function trustPlan(result: RenderResult, target: Target, machine: Machine
         : `нужно решение пользователя: исполняемые настройки агента не от miksy (${exec.lines.length}) — miksy trust ${quoteArg(target.rel || target.dir)}`)
       : !exec && !rendered ? "miksy не доставляет конфигурацию для этого агента (командный файл или нечего доставлять)"
       : null;
+    // Своё доверие в прежнем файле доверия (папка настроек агента переехала — CODEX_HOME и т. п.; круг 12m): снимается
+    // там, если файл на месте; значение, которое поменял пользователь, остаётся (apply сверяет). Файла нет (папка
+    // недоступна, удалена) — запись учёта остаётся до sync, который до него дотянется
+    const elsewhere = (id: string) => pathKey(JSON.parse(id)[0]) !== pathKey(file);
+    for (const [id, rec] of Object.entries(prev.trust ?? {}).filter(([id]) => elsewhere(id))) {
+      const old = slash(JSON.parse(id)[0]);
+      if (!existsSync(old)) continue;
+      const stop = escapes(old, ...roots) || (protectedBy(old) ? "конфиг доверия отслеживается git" : null);
+      if (stop) { missing.push(`${rec.key[1]}: ${stop} — своё доверие в прежнем файле ${old} не снято`); continue; }
+      out.push({ kind: "trust", abs: old, ...rec, remove: true, beforeHash: sha(readTrust(old, rec.format).text), roots });
+    }
+    const ownHere = Object.entries(prev.trust ?? {}).filter(([id]) => !elsewhere(id));
     if (why !== null) {
-      for (const [id, rec] of Object.entries(prev.trust ?? {})) {
+      for (const [id, rec] of ownHere) {
         const [p] = JSON.parse(id);
         if (pathKey(p) !== pathKey(file)) throw new Error("учёт доверия указывает на другой файл — не меняю");
         if (refusal) throw new Error(refusal);
@@ -533,7 +546,7 @@ export function trustPlan(result: RenderResult, target: Target, machine: Machine
     const keys = spec.keys(target.dir, machine, Object.keys(doc[spec.table] ?? {}));
     // Своё доверие прежнему пути цели (каталог переехал, учёт перенесён) — снимается: под нынешним
     // путём оно ставится по тем же правилам
-    if (why === null) for (const [id, rec] of Object.entries(prev.trust ?? {})) {
+    if (why === null) for (const [id, rec] of ownHere) {
       if (keys.includes(rec.key[1])) continue;
       if (pathKey(JSON.parse(id)[0]) !== pathKey(file)) throw new Error("учёт доверия указывает на другой файл — не меняю");
       if (refusal) throw new Error(refusal);

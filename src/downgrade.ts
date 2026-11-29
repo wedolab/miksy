@@ -20,6 +20,8 @@ export const DOWNGRADE_MIN = "0.3.0";
 export const OLD_RECIPE = "https://github.com/wedolab/miksy/blob/v0.3.5/docs/update.md#откатиться-на-прежнюю-версию";
 // До этой версии включительно setup --yes дописывает в agents всех найденных агентов (с 0.3.3 — только с вопросом)
 const APPENDS_AGENTS = "0.3.2";
+// До этой версии включительно miksy пишет домашние настройки агентов только в стандартные места (папки агентов — круг 12m)
+const NO_AGENT_DIRS = "0.10.0";
 // Строка agents одной строкой — её и дописывают прежние версии (другой вид списка они не трогают)
 const AGENTS_LINE = /^agents:[ \t]*\[([^\]\r\n]*)\][ \t]*$/m;
 
@@ -167,6 +169,13 @@ export function downgrade(o: DowngradeOptions): number {
   log(o.ask
     ? `  3. miksy sync --global и miksy sync --all — настройки агентов так, как их пишет ${target}; затем проверка: miksy doctor.`
     : `  3. без терминала — только команды: miksy sync --global и miksy sync --all (записать настройки агентам версией ${target} — после «да» пользователя), затем miksy doctor.`);
+  // Папки настроек агентов не стандартные (CODEX_HOME и т. п.; круг 12m): прежние версии о них не знают
+  if (compareVersions(target, NO_AGENT_DIRS) <= 0) {
+    let dirs: Record<string, string> = {};
+    try { dirs = JSON.parse(readFileSync(join(o.config ?? configRoot(), "local", "state", "manifest.json"), "utf8")).agentDirs ?? {}; } catch { /* учёта нет */ }
+    for (const [id, dir] of Object.entries(dirs).filter(([, d]) => typeof d === "string"))
+      log(`Версии ${NO_AGENT_DIRS} и раньше не знают папок настроек агентов: настройки ${id} они запишут в стандартное место, а агент с переменной папки (CODEX_HOME и т. п.) читает ${dir}. Записанное туда miksy: внутри домашнего каталога — шаг 3 уберёт; вне его — останется (sync покажет конфликт «путь вне … — не удаляю»), уберите вручную, если не нужно.`);
+  }
   if (appends && agentsBefore)
     log(`Версии ${APPENDS_AGENTS} и раньше в шаге 2 дописывают в agents (local/machine.yaml) всех агентов, найденных на машине, — downgrade вернёт список, как был.`);
   log("Вернуться на новую версию — miksy update.");

@@ -12,6 +12,7 @@ import { type ApproveAction, editTrustToml, readTrust, trustId, trustPlan, trust
 import { blankText, createdAfter, emptyShape, forgetMade, linkOnWay, type Made, madeDir, madeFile, madeKeys, noteDirs, noteFile, pruneMade, skeleton } from "./made";
 import { canonicalState, emptyState, type ForgottenMark, hasAny, pruneState, rememberPath, removeFile, repairMode, sha, type TargetState, UNKNOWN_HASH, writeAtomic } from "./manifest";
 import type { Machine } from "./types";
+import { homePath, homeRoots } from "./agentdirs";
 import { configRoot } from "./load";
 import { ensurePrivateLocal } from "./secretfiles";
 import { modesWork, modeSys, noModeAt, setMode } from "./modes";
@@ -179,7 +180,9 @@ function fallbackMove(owner: string | undefined, result: RenderResult, path: str
 
 // Агент по файлу доверия в доме (адаптер: trust.file) — его название; ключ одобренных серверов по личному файлу проекта
 // (адаптер: trust.approvals)
-const trustTitle = (abs: string) => Object.values(ADAPTERS).find((x) => x.trust && abs.endsWith(`/${x.trust.file}`))?.title ?? abs;
+// Файл доверия в папке настроек агента (CODEX_HOME: <папка>/config.toml) — по последнему имени пути адаптера
+const trustTitle = (abs: string) => Object.values(ADAPTERS).find((x) => x.trust && abs.endsWith(`/${x.trust.file}`))?.title
+  ?? Object.values(ADAPTERS).find((x) => x.trust && x.configDir && abs.endsWith(`/${x.trust.file.split("/").pop()}`))?.title ?? abs;
 const approvalsKey = (file: string) => Object.values(ADAPTERS).find((x) => x.trust?.approvals && file.endsWith(`/${x.trust.approvals.file}`))?.trust?.approvals?.keys.enabled ?? "";
 
 export function miksyMade(path: string, opts: { rendered?: string; covered?: boolean; block?: boolean } = {}): boolean {
@@ -216,13 +219,18 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   const actions: Action[] = [];
   // local/ конфигурации: сгенерированные обёртки и helper-ы секретов (base "local")
   const localRoot = canonical(join(configRoot(), "local"));
-  const rootOf = (base: "home" | "project" | "local") => (base === "local" ? localRoot : base === "project" && target.scope === "project" ? target.dir : machine.home);
+  // Домашние файлы агента — в его папке настроек, если она не стандартная (src/agentdirs.ts; круг 12m): корни записи —
+  // ~, папка агента и папка, куда miksy писал прошлый раз
+  const homes = homeRoots(machine, owner);
+  const homeOf = (p: string) => homes.filter((r) => inside(p, r)).sort((a, b) => b.length - a.length)[0] ?? machine.home;
+  const rootFor = (base: "home" | "project" | "local", path: string) => (base === "local" ? localRoot : base === "project" && target.scope === "project" ? target.dir : homeOf(path));
+  const abs = (base: "home" | "project" | "local", p: string) => (base === "home" ? homePath(machine, owner, p) : slash(join(base === "local" ? localRoot : target.scope === "project" ? target.dir : machine.home, p)));
   // Секретные пути: из рендера и всё, где учёт уже держит наши MCP (keep единственного сервера:
   // адаптер файл не вернул, но права уже записанного файла с секретом всё равно закрываем)
   // Слитые ключи — всегда MCP: секретны и merge-файлы рендера (иначе первая запись и следующий план
   // расходились бы в правах)
   const sensitivePaths = new Set([
-    ...result.files.filter((f) => f.sensitive || f.mode === "merge").map((f) => pathKey(join(rootOf(f.base), f.path))),
+    ...result.files.filter((f) => f.sensitive || f.mode === "merge").map((f) => pathKey(abs(f.base, f.path))),
     ...Object.keys(prev.merges), ...Object.keys(prev.toml ?? {}),
   ]);
   // Пути, где план отказал из-за сбоя среды (git, ОС): их конфликты — ошибки (круг 12h)
@@ -243,11 +251,11 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     if (fix === null && sensitive) modesWork(p);
     return null;
   };
-  const abs = (base: "home" | "project" | "local", p: string) => slash(join(rootOf(base), p));
+
   // Пути из учёта: файлы — внутри цели и в local/ (обёртки секретов); общие файлы со слитыми
   // ключами — ещё и в домашнем каталоге
-  const fileRoots = [target.scope === "project" ? target.dir : machine.home, localRoot];
-  const mergeRoots = target.scope === "project" ? [target.dir, machine.home] : [machine.home];
+  const fileRoots = target.scope === "project" ? [target.dir, localRoot] : [...homes, localRoot];
+  const mergeRoots = target.scope === "project" ? [target.dir, ...homes] : homes;
   // Git: файл, отслеживаемый git проекта (команды) или любым репо вокруг ~ (dotfiles), не пишем
   // и не удаляем — даже с --force. Сбой git — тоже отказ, а не «не отслеживается»
   const projectPaths = result.files.filter((f) => f.base === "project" && safeRelative(f.path)).map((f) => f.path);
@@ -387,7 +395,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     if (f.mode !== "own") continue;
     const path = abs(f.base, f.path);
     wanted.add(pathKey(path));
-    const roots = [rootOf(f.base)];
+    const roots = [rootFor(f.base, path)];
     const outside = !safeRelative(f.path) ? "путь адаптера выходит за пределы цели" : escapes(path, ...roots);
     if (outside) {
       actions.push({ kind: "conflict", abs: path, why: `${outside} — не пишу` });
@@ -399,7 +407,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       continue;
     }
     // Родительский путь занят файлом (например, командный симлинк, выгруженный как файл)
-    const blocker = occupiedParent(path, rootOf(f.base));
+    const blocker = occupiedParent(path, rootFor(f.base, path));
     if (blocker) {
       actions.push({ kind: "conflict", abs: path, why: `путь занят файлом ${blocker} (симлинк команды?) — не пишу` });
       continue;
@@ -611,7 +619,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   for (const f of result.files) {
     if (f.mode !== "merge" || f.format !== "json") continue;
     const path = abs(f.base, f.path);
-    const roots = [rootOf(f.base)];
+    const roots = [rootFor(f.base, path)];
     if (!safeRelative(f.path)) {
       actions.push({ kind: "conflict", abs: path, why: "путь адаптера выходит за пределы цели — не сливаю" });
       continue;
@@ -755,7 +763,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       actions.push({ kind: "conflict", abs: path, why: "путь адаптера выходит за пределы цели — не меняю TOML" });
       continue;
     }
-    toml.set(pathKey(path), { abs: path, data: f.data as Record<string, unknown>, roots: [rootOf(f.base)] });
+    toml.set(pathKey(path), { abs: path, data: f.data as Record<string, unknown>, roots: [rootFor(f.base, path)] });
   }
   for (const path of Object.keys(prev.toml ?? {})) if (!toml.has(path)) toml.set(path, { abs: path, data: {}, roots: mergeRoots });
   for (const { abs: path, data: wantedData, roots } of toml.values()) {
@@ -1117,7 +1125,8 @@ function checkMerged(actions: Action[], made: Made | undefined) {
 // «создал miksy»: пустое, чего учёт не знает, — одной строкой (удалить вручную)
 function tidy(actions: Action[], target: Target, machine: Machine, made: Made | undefined, hints: string[] | null) {
   const key = (p: string) => fold(pathKey(p));
-  const rootOf = (p: string) => (target.scope === "project" && inside(p, target.dir) ? target.dir : inside(p, machine.home) ? machine.home : null);
+  const homes = homeRoots(machine);
+  const rootOf = (p: string) => (target.scope === "project" && inside(p, target.dir) ? target.dir : homes.filter((r) => inside(p, r)).sort((a, b) => b.length - a.length)[0] ?? null);
   const conflicted = new Set(actions.filter((a) => a.kind === "conflict").map((a) => key(conflictFile(a.abs) ?? a.abs)));
   const gone = new Map<string, string>(); // ключ → путь: файлы, которых после плана не станет
   const hintGone = new Map<string, string>(); // то же и пустое без учёта (только для строки подсказки)

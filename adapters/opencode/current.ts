@@ -41,8 +41,8 @@ function serversOf(configs: { path: string; cfg: Record<string, any> }[]): Curre
   return mcp;
 }
 
-export function currentGlobal(home: string): CurrentState {
-  const dir = join(home, ".config", "opencode");
+// dir — папка настроек opencode (XDG_CONFIG_HOME/opencode; src/agentdirs.ts), по умолчанию ~/.config/opencode
+export function currentGlobal(home: string, dir = join(home, ".config", "opencode")): CurrentState {
   const configs = configsOf(dir);
   const instructionFiles: string[] = [];
   const md = slash(join(dir, "AGENTS.md"));

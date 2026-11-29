@@ -38,6 +38,11 @@ Claude Code — агент Anthropic. Режимы запуска, с котор
 | Skills | `~/.claude/skills/<name>/` | `.claude/skills/<name>/` + `.git/info/exclude` |
 | Скрипты секретов | `local/run/claude/global/` | `local/run/claude/<цель>/` |
 
+`CLAUDE_CONFIG_DIR` (круг 12m, вживую 2.1.310 macOS и 2.1.319 Windows, без входа — init-событие `stream-json`): `CLAUDE.md`,
+`settings.json`, `skills` и `.claude.json` (MCP, доверие проектов) — в этой папке; `~/.claude` и `~/.claude.json` не
+читаются. `CLAUDE_CONFIG_DIR=~/.claude` — не «как обычно»: `.claude.json` тогда `~/.claude/.claude.json`. Папки нет —
+Claude создаёт её сам при первом запуске. miksy пишет всё это в папку из переменной (`src/agentdirs.ts`).
+
 - Шапка сгенерированного текста: «Сгенерировано miksy (слои: …). Не править вручную —
   изменения вносить в конфигурацию miksy (слои).»
 - Скрипты секретов — `<сервер>-stdio-<хеш>`, `<сервер>-headers-<хеш>`, `<сервер>-bridge-<хеш>`

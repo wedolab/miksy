@@ -21,8 +21,9 @@ function servers(config: Record<string, any>, source: string): CurrentState["mcp
     .map(([name, def]) => [name, { source: slash(source), def }]));
 }
 
-export function currentGlobal(home: string): CurrentState {
-  const dir = join(home, ".codex");
+// codexDir — папка настроек Codex (CODEX_HOME; src/agentdirs.ts), по умолчанию ~/.codex
+export function currentGlobal(home: string, codexDir = join(home, ".codex")): CurrentState {
+  const dir = codexDir;
   const file = instructionFile(dir);
   const path = join(dir, "config.toml");
   const config = readConfig(path);
@@ -32,8 +33,8 @@ export function currentGlobal(home: string): CurrentState {
 
 // Как у Claude, проектный снимок не включает глобальный слой: он сравнивается отдельно.
 // Target.dir — корень проекта; родительские AGENTS.md выше git-корня не загружаются.
-export function currentProject(dir: string, home: string, os = process.platform === "win32" ? "windows" : "linux"): CurrentState {
-  const global = readConfig(join(home, ".codex", "config.toml"));
+export function currentProject(dir: string, home: string, os = process.platform === "win32" ? "windows" : "linux", codexDir = join(home, ".codex")): CurrentState {
+  const global = readConfig(join(codexDir, "config.toml"));
   const norm = (s: string) => os === "windows" ? s.replaceAll("\\", "/").toLowerCase() : s;
   const trust = Object.entries<any>(global.projects ?? {}).find(([key]) => norm(key) === norm(dir))?.[1]?.trust_level;
   const path = join(dir, ".codex", "config.toml");

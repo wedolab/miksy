@@ -31,7 +31,7 @@ import { builtinCopies, builtinCopyText, builtinHash } from "./builtin";
 import { CommandNotFound, placeSkillSecrets, runWithSecret, secretValue } from "./secretcmd";
 import { clashText, locate, machineRoots, nestedText, outerRoot, type Root, rootExists, rootKey, rootText, suggestTree, treeClashes, treeOf } from "./roots";
 import { type RootItem, rootItems, rewriteRoots } from "./rootfile";
-import { rewriteAgents, rewriteList } from "./machinefile";
+import { rewriteAgents, rewriteDirs, rewriteList } from "./machinefile";
 import { agentId, detectAgents } from "./agentid";
 import { files, plural } from "./plural";
 import { prepareSandbox, syncOut } from "./sync";
@@ -43,6 +43,7 @@ import { deliveredSkillNames, deliveryOrder } from "./registry";
 import { backupsRefusal, checkLocalAccess, ensurePrivateLocal, noPermsText, tolerateOpenLocal, linkedDir, localAccessText, neededSecrets, pruneSecretFiles, secretFileState, secretsDir, secretWritable, writeSecretFiles } from "./secretfiles";
 import { freshNoModes, noModesText, resetModes } from "./modes";
 import { acquireLock, holderText, otherWriter, releaseLock } from "./runlock";
+import { awayDirs, dirChange, dirNote, missingText, moveText, noteAgentDir, shownPath } from "./agentdirs";
 
 // Ссылка (в том числе битая)
 const isLinkPath = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
@@ -124,6 +125,10 @@ export const USAGE = `miksy — раскладывает ваши правила
   miksy agent remove <имя>     отключить: уберёт всё, что miksy записал этому агенту, затем
                                уберёт его из agents. --force — и файлы, правленные вручную (с
                                копией). --dry-run — только показать, --yes — без вопроса
+  miksy agent dir <имя>        где агент читает настройки (папка и откуда она взялась)
+  miksy agent dir <имя> <путь> агент читает настройки из другой папки (CODEX_HOME и т. п.): miksy
+                               будет писать туда; standard — в стандартную, --unset — снова
+                               по переменной окружения. Затем спросит, перенести ли настройки
 
 MCP-серверы на этой машине
   miksy mcp off <имя>          сервер из слоёв на этой машине не нужен (например, его секрета
@@ -288,6 +293,97 @@ function unionServers(a: Record<string, string[]> = {}, b: Record<string, string
   return out;
 }
 
+// miksy agent dir <имя> [<путь>|standard|--unset] (круг 12m): показать, откуда агент читает настройки, или задать папку в
+// local/machine.yaml (agent_dirs; правка одного ключа строками). После записи — sync этого агента, как у agent add:
+// записанное в прежней папке он снимет по учёту
+function agentDirCommand(name: string, value: string | undefined, flags: Record<string, string>, file: string, text: string, machine: Machine): number {
+  const id = agentId(name);
+  const a = ADAPTERS[id];
+  if (!a) throw new UsageError(`неизвестный агент «${name}»; есть: ${Object.keys(ADAPTERS).join(", ")}`);
+  if (!a.configDir) throw new UsageError(`у ${a.title} папку настроек не сменить: он читает настройки только из стандартного места`);
+  const std = shownPath(join(machine.home, Object.keys(a.configDir.parts)[0]), machine.home);
+  const setting = machine.dirSetting ?? {};
+  const d = machine.agentDirs?.[id];
+  if (value === undefined && !("unset" in flags)) {
+    if (d) console.log(dirNote(id, d).replace(" — miksy пишет туда", "") + (d.missing ? " — этой папки нет" : ""));
+    else console.log(`${a.title} читает настройки из стандартной ${std}${setting[id] === "standard" ? " (local/machine.yaml: agent_dirs — standard)" : ""}`);
+    for (const l of [...(machine.dirProblems ?? []), ...(machine.dirNotes ?? [])].filter((l) => l.includes(a.title) || l.includes(` ${id} `))) console.log(l);
+    console.log(`\nДругая папка — miksy agent dir ${id} <путь>; стандартная — miksy agent dir ${id} standard; снова по ${a.configDir.env} — miksy agent dir ${id} --unset`);
+    return 0;
+  }
+  let next: string | undefined;
+  if ("unset" in flags) next = undefined;
+  else if (value === "standard") next = "standard";
+  else {
+    const abs = slash(resolve(process.cwd(), expandHome(value!, machine.home)));
+    if (!existsSync(abs) || !statSync(abs).isDirectory())
+      throw new UsageError(`папки ${abs} нет — создайте её${a.configDir.creates ? ` (или запустите ${a.title} с ${a.configDir.env}=${abs}: он создаст её сам)` : ""} и повторите`);
+    next = abs;
+  }
+  const was = setting[id];
+  const shown = (v: string | undefined) => v ?? `не задано — по ${a.configDir!.env}`;
+  if (was === next || (was && next && was !== "standard" && next !== "standard" && sameKey(was, next))) {
+    console.log(`local/machine.yaml: agent_dirs для ${id} уже ${shown(was)}. Ничего не меняю.`);
+    return 0;
+  }
+  const dirs = { ...setting };
+  if (next === undefined) delete dirs[id];
+  else dirs[id] = next;
+  const after = rewriteDirs(text, dirs);
+  console.log(`local/machine.yaml: agent_dirs ${id}: ${shown(was)} → ${shown(next)}`);
+  const syncs = `miksy sync --global --agent ${id} и miksy sync --all --agent ${id}`;
+  if ("dry-run" in flags) {
+    console.log(`\n--dry-run: ничего не записано. После записи ${syncs} перенесёт записанное miksy в новую папку.`);
+    return 0;
+  }
+  backup(file);
+  writeAtomic(file, after);
+  console.log("✓ записано");
+  if (!("yes" in flags) && !ask) {
+    console.log(`Дальше: ${syncs} — перенести настройки ${a.title}`);
+    return 0;
+  }
+  if (!("yes" in flags) && !ask!.yes(`Перенести настройки ${a.title} сейчас (${syncs})?`, true)) {
+    console.log(`Позже: ${syncs}`);
+    return 0;
+  }
+  console.log("");
+  resetRun();
+  let code = command("sync", { global: "", agent: id }, []);
+  console.log("");
+  resetRun();
+  code = worstCode(code, command("sync", { all: "", agent: id, ...("yes" in flags && { yes: "" }) }, []));
+  return code;
+}
+
+// Папка настроек агента перед его целями (src/agentdirs.ts; круг 12m). Папки нет — настройки агента не пишутся: одна
+// строка ОШИБКА, код 1, остальные агенты — как обычно. Папка сменилась, а в учёте агент уже записан — строка о переезде
+// (записанное в прежнем месте снимет план: его рендер туда больше не пишет)
+function agentDirStop(adapter: Adapter, machine: Machine, manifest: Manifest, flags: Record<string, string>): boolean {
+  const d = machine.agentDirs?.[adapter.id];
+  if (d?.missing) {
+    console.log(`ОШИБКА (${"dry-run" in flags ? "агент будет пропущен" : "агент пропущен"}): ${missingText(adapter.id, d)}`);
+    runFailed.skipped++;
+    return true;
+  }
+  // Относительный путь в переменной или agent_dirs — не используется: предупреждение (doctor — проблема)
+  for (const p of (machine.dirProblems ?? []).filter((l) => l.includes(`: ${adapter.id} — «`))) console.log(`предупреждение: ${p}`);
+  const change = dirChange(manifest, machine, adapter.id);
+  if (change && Object.keys(manifest.targets).some((k) => agentId(k.slice(0, k.indexOf("|"))) === adapter.id))
+    console.log(change.from && !existsSync(change.from)
+      ? `${moveText(adapter.id, change, machine.home, d).replace(/ — переношу записанное miksy из .*$/, "")} — прежняя папка ${change.from} недоступна: записанное туда miksy уберёт, когда она вернётся`
+      : moveText(adapter.id, change, machine.home, d));
+  return false;
+}
+
+// После целей агента: запомнить его папку настроек в учёте (прежняя остаётся корнем, пока под ней есть записи)
+function rememberAgentDir(adapter: Adapter, machine: Machine, manifest: Manifest, flags: Record<string, string>) {
+  if ("dry-run" in flags || newerLedger(manifest.engine) || machine.agentDirs?.[adapter.id]?.missing) return;
+  const before = JSON.stringify([manifest.agentDirs ?? null, manifest.agentDirsWas ?? null]);
+  noteAgentDir(manifest, machine, adapter.id);
+  if (JSON.stringify([manifest.agentDirs ?? null, manifest.agentDirsWas ?? null]) !== before) saveManifest(manifest);
+}
+
 // Один проход sync/clean для одной цели. Возвращает число конфликтов; ошибки — в runFailed (круг 12h)
 function runTarget(
   cmd: "sync" | "clean",
@@ -307,8 +403,16 @@ function runTarget(
   // с тех пор не менялись, — его
   const whole = trustState(manifest, id) ?? emptyState();
   const parts = forget === undefined ? null : splitState(whole, (t.target as { dir: string }).dir);
-  const far = parts && !forget ? parts.far : null;
-  const prev = parts ? parts.near : whole;
+  let far = parts && !forget ? parts.far : null;
+  let prev = parts ? parts.near : whole;
+  // Прежняя папка настроек агента недоступна (диск отключён; круг 12m): записанное в неё — как на недоступном корне,
+  // остаётся в учёте до её возвращения, план его не видит
+  for (const d of awayDirs(machine, adapter.id)) {
+    const s = splitState(prev, d);
+    if (!hasRecords(s.far)) continue;
+    prev = s.near;
+    far = far ? joinStates(far, s.far) : s.far;
+  }
   // Состояние цели после clean: снятое достижимое + оставленное на недоступном диске
   const withFar = (st: TargetState) => (far ? joinStates(st, far) : st);
   // Отметка «проект забыт» (manifest.ts: ForgottenMark): план с ней убирает ненужные файлы miksy без учёта; снимает
@@ -1344,6 +1448,8 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       const printedFormer = new Set<string>();
       for (const adapter of deliveryOrder(adapters)) {
         if (adapters.length > 1) console.log(`\n=== ${adapter.id}`);
+        // Папка настроек агента (круг 12m): её нет — агент пропущен (ошибка, код 1); сменилась — строка о переезде
+        if (cmd === "sync" && agentDirStop(adapter, machine, manifest, flags)) continue;
         // Снятая пометка группы: её наследуемые файлы действовали бы на цели ниже (задвоение правил) —
         // убираем по учёту до остальных целей. Каталог, ставший обычной целью, пересчитает её sync
         if (allMode) for (const fg of formerGroups(manifest, adapter, runGroups, machine)) {
@@ -1353,6 +1459,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
           conflicts += runTarget("clean", adapter, machine, formerTarget(fg), manifest, flags, false);
         }
         for (const t of targets) conflicts += runTarget(cmd, adapter, machine, t, manifest, flags, targets.length > 1);
+        if (cmd === "sync") rememberAgentDir(adapter, machine, manifest, flags);
       }
       // Агенты вне agents: только забываемые каталоги, где у них есть учёт
       for (const adapter of forgetting.filter((a) => !adapters.includes(a))) {
@@ -1719,6 +1826,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       const found = detectAgents(machine.home);
       const onMachine = new Set([...found.inPath, ...found.dirOnly.map((d) => d.id)]);
       const [verb, name] = positional;
+      if (verb === "dir") { code = agentDirCommand(name, positional[2], flags, file, text, machine); break; }
       if (verb === undefined) {
         const on = listed ? [...new Set(listed.map(agentId))] : known;
         console.log(listed ? `Подключены (agents в local/machine.yaml): ${on.join(", ") || "—"}` : `agents в local/machine.yaml не задан — подключены все: ${known.join(", ")}`);

@@ -23,6 +23,7 @@ import { stableBun } from "./launch";
 import { baseVersion, engineVersion, newerLedger, packageVersion } from "./version";
 import { isDeepStrictEqual } from "node:util";
 import { environment } from "./environ";
+import { anyHomePath, resolveAgentDirs, shownPath } from "./agentdirs";
 import { ADAPTERS, agentsFor, allTargets, globalTarget, listGroups } from "./registry";
 import type { McpServer, Os, Tool } from "./types";
 import { count } from "./plural";
@@ -257,7 +258,8 @@ function copyDir(from: string, to: string) {
 // Копия настроек агентов до первой записи miksy: пути относительно HOME, как есть (со значениями
 // секретов — это ваша страховка; защищает её доступ к local/). Симлинки копируются ссылками; где ОС
 // не даёт создать ссылку (Windows без прав) — пропускаются и перечисляются
-export function copyAgentSettings(home: string, rels: string[], dest: string): { files: number; links: string[] } {
+// place — где файл на этой машине (папка настроек агента не стандартная — src/agentdirs.ts); в копии — под rel
+export function copyAgentSettings(home: string, rels: string[], dest: string, place: (rel: string) => string = (rel) => join(home, rel)): { files: number; links: string[] } {
   let files = 0;
   const links: string[] = [];
   const pending: { src: string; dst: string; rel: string }[] = [];
@@ -276,7 +278,7 @@ export function copyAgentSettings(home: string, rels: string[], dest: string): {
     }
   };
   for (const rel of rels) {
-    const src = join(home, rel);
+    const src = place(rel);
     try { lstatSync(src); } catch { continue; }
     copy(src, join(dest, rel), rel);
   }
@@ -969,9 +971,12 @@ export function setup(o: SetupOptions): number {
   вернуть (после miksy clean --all и --global): miksy restore`);
     if (synced(config)) return log("• miksy уже записывал настройки на этой машине — копия «до miksy» не получится; бэкапы его запусков — local/backups/.");
     const ids = machine?.agents ?? agents;
-    const rels = [...new Set(ids.flatMap((id) => ADAPTERS[id]?.homeConfig ?? []))].filter((r) => { try { lstatSync(join(home, r)); return true; } catch { return false; } });
+    // Папки настроек агентов не стандартные (CODEX_HOME и т. п.; круг 12m) — копия оттуда, откуда агент читает
+    const dirs = resolveAgentDirs({ agents: ids, setting: machine?.dirSetting ?? {}, env: process.env, os, home }).dirs;
+    const place = (r: string) => anyHomePath({ home, agentDirs: dirs }, r);
+    const rels = [...new Set(ids.flatMap((id) => ADAPTERS[id]?.homeConfig ?? []))].filter((r) => { try { lstatSync(place(r)); return true; } catch { return false; } });
     if (!rels.length) return log("✓ у агентов ещё нет глобальных настроек — копировать нечего");
-    log(`  Что есть: ${rels.map((r) => "~/" + r).join(", ")}`);
+    log(`  Что есть: ${rels.map((r) => shownPath(place(r), home)).join(", ")}`);
     const dest = join(root, `before-miksy-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`);
     if (!agree(`Скопировать это в ${slash(dest)}?`, true)) return log("  пропущено — без копии откатить можно только по бэкапам запусков miksy");
     // За ссылку local/backups с открытой или несуществующей целью копия не пишется (C10; обычно отказ — раньше, в local/)
@@ -979,7 +984,7 @@ export function setup(o: SetupOptions): number {
     // За ссылкой local/backups — своя папка: закрыть до копирования, файлы копии наследуют (круг 8d, E1)
     mkdirSync(dest, { recursive: true, mode: 0o700 });
     if (behindLink(dest, config)) closeOwn(dest, true);
-    const r = copyAgentSettings(home, rels, dest);
+    const r = copyAgentSettings(home, rels, dest, place);
     ensurePrivateLocal(local);
     log(`✓ копия: ${slash(dest)} (файлов: ${r.files})`);
     if (r.links.length) log(`  ссылки не скопированы (ОС не дала создать): ${r.links.join(", ")}`);
@@ -993,7 +998,7 @@ export function setup(o: SetupOptions): number {
     // Окружение (как в doctor): несколько установок программ, переменные каталогов настроек агентов,
     // конфигурация не та, что рядом с движком — только сообщения
     if (!after) for (const l of environment({ env: { ...process.env, MIKSY_CONFIG: explicit }, home, os, bun: o.bun ?? stableBun(process.execPath),
-      agents: machine?.agents ?? agents, engine, config })) log(`• ${l}`);
+      agents: machine?.agents ?? agents, engine, config, setting: machine?.dirSetting })) log(`• ${l}`);
     type Need = { what: string; servers: string[]; check: () => string | null; install?: string; tool?: string };
     const list: Need[] = after ? [] : missingTools.map((t) => ({
       what: `${t.name}: не найден (${t.tool.find.join(" / ")}) — установить: ${t.tool.install?.[os] ?? "вручную"}; нужен слоям ${t.layers.join(", ")}`, servers: [], tool: t.name,

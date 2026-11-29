@@ -4,6 +4,8 @@ import { canonical, child, fold, homeDir, inside, sameKey, samePath, slash, driv
 import { nakedInText, nakedSecrets, skillFileKind, textFile } from "./secrets";
 import { gitSpawn } from "./git";
 import { agentId } from "./agentid";
+import { ADAPTERS } from "./agents";
+import { resolveAgentDirs } from "./agentdirs";
 import { innerRoots, locate, type Root, rootExists, rootKey, treeAbove, treeJoin } from "./roots";
 import type { MiksyMap, Instruction, Layer, Machine, McpServer, Os, Skill } from "./types";
 import { check, distance, LAYER_FORM, MACHINE_FORM, MAP_FORM, mapNotes, MCP_FORM, mcpKind, type Field, type Finding } from "./schema";
@@ -109,13 +111,21 @@ export function loadMachine(root = configRoot()): Machine {
   const path = join(root, "local", "machine.yaml");
   if (!existsSync(path)) throw new Error(`Нет ${path}. Машина ещё не настроена — запусти: bun src/cli.ts setup`);
   // Форма (vars, agents, trust, mcp_off) — src/schema.ts; workspace разбирает parseRoots
-  const m = checked<{ workspace?: unknown; vars?: Record<string, unknown>; agents?: string[]; trust?: Machine["trust"]; mcp_off?: string[] }>(yaml(path), MACHINE_FORM(), configRel(path, root));
+  const m = checked<{ workspace?: unknown; vars?: Record<string, unknown>; agents?: string[]; trust?: Machine["trust"]; mcp_off?: string[]; agent_dirs?: Record<string, string> }>(yaml(path), MACHINE_FORM(), configRel(path, root));
   const roots = parseRoots(m.workspace, slash(path), ledgerRoots(root));
+  const home = slash(homeDir());
+  // Папки настроек агентов (круг 12m): local/machine.yaml agent_dirs, постоянная переменная (Windows) или окружение
+  const setting = Object.fromEntries(Object.entries(m.agent_dirs ?? {}).map(([k, v]) => [agentId(k), String(v)]));
+  const dirs = resolveAgentDirs({ agents: m.agents ?? Object.keys(ADAPTERS), setting, env: process.env, os: currentOs(), home });
   return {
+    ...(Object.keys(dirs.dirs).length && { agentDirs: dirs.dirs }),
+    ...(dirs.notes.length && { dirNotes: dirs.notes }),
+    ...(dirs.problems.length && { dirProblems: dirs.problems }),
+    ...(Object.keys(setting).length && { dirSetting: setting }),
     workspace: roots[0].path,
     roots,
     os: currentOs(),
-    home: slash(homeDir()),
+    home,
     vars: Object.fromEntries(Object.entries(m.vars ?? {}).map(([k, v]) => [k, String(v)])),
     // Прежние имена агентов (gemini) — синонимы
     ...(m.agents && { agents: [...new Set(m.agents.map(agentId))] }),

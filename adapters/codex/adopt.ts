@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Machine } from "../../src/types";
 import { emptyState, sha, type Manifest } from "../../src/manifest";
 import { pathKey } from "../../src/paths";
@@ -8,11 +7,12 @@ import { backup } from "../../src/backup";
 import { protectedBy } from "../../src/git";
 import { guard } from "../../src/bounds";
 import { ensurePrivateLocal } from "../../src/secretfiles";
+import { homePath, homeRoots } from "../../src/agentdirs";
 
 // adopt передаёт только выбранное имя, сам общий файл не переписывает.
 export function adoptCodexTable(manifest: Manifest, machine: Machine, name: string, expected: unknown, dryRun = false) {
-  const file = join(machine.home, ".codex/config.toml");
-  guard(file, machine.home);
+  const file = homePath(machine, "codex", ".codex/config.toml");
+  guard(file, ...homeRoots(machine, "codex"));
   if (protectedBy(file)) throw new Error("Codex config отслеживается git — таблица не может перейти во владение miksy");
   const text = readFileSync(file, "utf8"), doc = parseToml(text), parts = splitToml("mcp_servers", text);
   if (!doc.mcp_servers?.[name] || definitionHash(doc.mcp_servers[name]) !== definitionHash(expected))

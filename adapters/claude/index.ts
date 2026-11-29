@@ -8,6 +8,7 @@ import { skillFileFlags, skillFiles } from "../../src/skillfiles";
 import type { McpServer } from "../../src/types";
 import { claudeProjects, currentGlobal, currentProject, projectKeys } from "./current";
 import { teamCollection, trackedPaths } from "../../src/git";
+import { homePath } from "../../src/agentdirs";
 
 export const HEADER = (layers: string[]) =>
   `<!-- Сгенерировано miksy (слои: ${layers.join(" → ")}). Не править вручную — изменения вносить в конфигурацию miksy (слои). -->`;
@@ -30,7 +31,10 @@ export const claude: Adapter = {
   title: "Claude",
   detect: { commands: ["claude"], dirs: [".claude"] },
   program: { name: "Claude Code", commands: ["claude"] },
-  envVars: [{ name: "CLAUDE_CONFIG_DIR", title: "Claude Code", std: (h) => join(h, ".claude"), replace: true }],
+  // CLAUDE_CONFIG_DIR (проверено вживую 2.1.310 и 2.1.319, круг 12m): CLAUDE.md, settings.json, skills и .claude.json
+  // (MCP, доверие проектов) — из этой папки; ~/.claude и ~/.claude.json не читаются. CLAUDE_CONFIG_DIR=~/.claude — тоже
+  // переезд: .claude.json тогда ~/.claude/.claude.json. Папки нет — Claude создаёт её сам
+  configDir: { env: "CLAUDE_CONFIG_DIR", parts: { ".claude": "", ".claude.json": ".claude.json" }, creates: true },
   homeSkillsDir: ".claude/skills",
   teamImport: true,
   trust: claudeTrust,
@@ -62,13 +66,13 @@ export const claude: Adapter = {
   homeConfig: [".claude.json", ".claude/CLAUDE.md", ".claude/settings.json", ".claude/skills"],
 
   knownDirs(machine) {
-    return claudeProjects(machine.home);
+    return claudeProjects(machine.home, homePath(machine, "claude", ".claude.json"));
   },
 
   current(target, machine) {
     return target.scope === "global"
-      ? currentGlobal(machine.home)
-      : currentProject(target.dir, machine.home, machine.os);
+      ? currentGlobal(machine.home, homePath(machine, "claude", ".claude/CLAUDE.md"), homePath(machine, "claude", ".claude.json"))
+      : currentProject(target.dir, machine.home, machine.os, homePath(machine, "claude", ".claude.json"));
   },
 
   render(cfg, target, machine, ctx) {
@@ -122,7 +126,7 @@ export const claude: Adapter = {
       // симлинк) — только если Claude их уже завёл: он ищет MCP по пути, которым открыли проект
       if (isGlobal) files.push({ base: "home", path: ".claude.json", mode: "merge", format: "json", key: ["mcpServers"], data: servers });
       else {
-        const existing = claudeProjects(machine.home);
+        const existing = claudeProjects(machine.home, homePath(machine, "claude", ".claude.json"));
         const { canonical, variants } = projectKeys(target.dir, machine.os, existing);
         if (!existing.includes(canonical) && !variants.length)
           warnings.push(`Claude ещё не открывал ${canonical}: MCP записаны под этим путём; если откроете проект по другому пути (симлинк, другой регистр) — повторите sync`);

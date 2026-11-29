@@ -15,8 +15,9 @@ function sameDir(key: string, dir: string, _os: string): boolean {
 
 // Ключи projects из ~/.claude.json (файл бывает большим — разбор кешируется по mtime и размеру)
 let keysCache: { stamp: string; keys: string[] } | null = null;
-export function claudeProjects(home: string): string[] {
-  const p = join(home, ".claude.json");
+// file — .claude.json этой машины (CLAUDE_CONFIG_DIR — в папке настроек; src/agentdirs.ts)
+export function claudeProjects(home: string, file = join(home, ".claude.json")): string[] {
+  const p = file;
   if (!existsSync(p)) return [];
   const st = statSync(p);
   const stamp = `${p}|${st.mtimeMs}|${st.size}`;
@@ -50,9 +51,8 @@ function withImports(file: string, home: string): string[] {
   return out;
 }
 
-export function currentGlobal(home: string): CurrentState {
-  const md = join(home, ".claude", "CLAUDE.md");
-  const cfg = readJson(join(home, ".claude.json")) ?? {};
+export function currentGlobal(home: string, md = join(home, ".claude", "CLAUDE.md"), file = join(home, ".claude.json")): CurrentState {
+  const cfg = readJson(file) ?? {};
   const mcp: Record<string, CurrentMcp> = {};
   for (const [n, d] of Object.entries<Record<string, unknown>>(cfg.mcpServers ?? {})) mcp[n] = { source: "~/.claude.json (user)", def: d };
   return { instructionFiles: existsSync(md) ? withImports(md, home).map((x) => slash(x)) : [], mcp };
@@ -60,7 +60,7 @@ export function currentGlobal(home: string): CurrentState {
 
 // Проект: CLAUDE.md / CLAUDE.local.md / .mcp.json в каталоге и всех родителях + local scope.
 // Ближний к проекту источник перекрывает дальний, local scope — всё.
-export function currentProject(dir: string, home: string, os: string): CurrentState {
+export function currentProject(dir: string, home: string, os: string, file = join(home, ".claude.json")): CurrentState {
   const chain: string[] = [];
   for (let d = dir; ; d = dirname(d)) {
     chain.push(d);
@@ -78,8 +78,8 @@ export function currentProject(dir: string, home: string, os: string): CurrentSt
     for (const [n, def] of Object.entries<Record<string, unknown>>(servers)) mcp[n] = { source: slash(join(d, ".mcp.json")), def };
   }
 
-  const cfg = readJson(join(home, ".claude.json")) ?? {};
-  const { canonical, variants } = projectKeys(dir, os, claudeProjects(home));
+  const cfg = readJson(file) ?? {};
+  const { canonical, variants } = projectKeys(dir, os, claudeProjects(home, file));
   for (const key of [canonical, ...variants]) {
     for (const [n, def] of Object.entries<Record<string, unknown>>(cfg.projects?.[key]?.mcpServers ?? {}))
       mcp[n] = { source: `~/.claude.json (local: ${key})`, def };

@@ -11,6 +11,7 @@ import { blocksOf as blocksWithMachine, machineId, machineUnknown } from "./mach
 import { emptyState, ManifestError, type Manifest, type TargetState, otherOwners, splitState, strandedPaths } from "./manifest";
 import type { Move } from "./relocate";
 import { fold, pathKey, quoteArg, slash, realPath } from "./paths";
+import { homePath, shownPath } from "./agentdirs";
 import { foreignMcp, foreignSkills } from "./foreign";
 import { connectHint, detectAgents } from "./agentid";
 import { agentsFor, allProjects, allTargets, branchNotes, clashNotes, formerGroups, globalTarget, groupRulesDelivered, ledgerSkills, listGroups, literalFindings, loadManifestMoved, movesText, nestedNotes, outsideRoots, READERS, stranded, renderFor, rootedTargets, rootedText, isMainRoot, rootNotes, type TargetSpec, targetId, targetKey, unavailable, unprotectedSecrets, unsyncedGroups, workspaceRepoNote } from "./registry";
@@ -38,7 +39,8 @@ const MANUAL = /изменён вручную|управляемый блок и
 
 // Глобальные каталоги skills агентов — чтобы найти чужие регистрации (например, от установщиков наборов skills).
 // Skill — каталог со SKILL.md; служебные каталоги агента без него (контейнеры синхронизации) не считаются
-const globalSkillDirs = () => Object.values(ADAPTERS).flatMap((a) => (a.homeSkillsDir ? [a.homeSkillsDir] : []));
+// Глобальные каталоги skills агентов: [id агента, путь от ~] (папка настроек агента — src/agentdirs.ts)
+const globalSkillDirs = () => Object.values(ADAPTERS).flatMap((a) => (a.homeSkillsDir ? [[a.id, a.homeSkillsDir] as const] : []));
 
 // bunVersion — версия Bun для предупреждения о старом Bun (тест подменяет)
 export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, bunVersion: string = Bun.version, which: (cmd: string) => string | null = (c) => Bun.which(c)): { text: string; problems: number; added: Addition[]; blocked: Blocked[] } {
@@ -104,7 +106,10 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const offSet = new Set(machine.mcpOff);
   const rulesDelivered = (adapter: Adapter) => (dir: string) => groupRulesDelivered(adapter, manifest, dir);
 
+  // Папка настроек агента не найдена (src/agentdirs.ts; круг 12m): sync его пропускает — и проверка тоже
+  const dirProblems: Finding[] = (machine.dirProblems ?? []).map((detail) => ({ agent: "—", target: "", detail }));
   for (const adapter of deliveryOrder(adapters)) {
+    if (machine.agentDirs?.[adapter.id]?.missing) continue;
     for (const t of targets) {
       const id = targetId(adapter, t.target);
       const prev = manifest.targets[id];
@@ -154,7 +159,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
       // Значения секретов в конфигах агента (записанных до 2а или оставленных keep)
       const configs = new Set([
         ...Object.keys(prev?.merges ?? {}), ...Object.keys(prev?.toml ?? {}),
-        ...result.files.filter((f) => f.mode === "merge" || f.mcp).map((f) => pathKey(`${f.base === "project" && t.target.scope === "project" ? t.target.dir : machine.home}/${f.path}`)),
+        ...result.files.filter((f) => f.mode === "merge" || f.mcp).map((f) => pathKey(f.base === "project" && t.target.scope === "project" ? `${t.target.dir}/${f.path}` : homePath(machine, adapter.id, f.path))),
       ]);
       for (const c of configs) for (const n of valuesIn(c, secrets, texts)) valueFiles.set(c, (valueFiles.get(c) ?? new Set()).add(n));
       // Права: только то, что sync исправит (chmod); отвергнутые файлы (командный opencode.json) — нет
@@ -295,14 +300,14 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   // Глобальные skills, которые положил не miksy
   const owned = new Set(Object.values(manifest.targets).flatMap((s) => Object.keys(s.files)));
   const foreign: string[] = [];
-  for (const d of globalSkillDirs()) {
-    const dir = join(machine.home, d);
+  for (const [agent, d] of globalSkillDirs()) {
+    const dir = homePath(machine, agent, d);
     if (!existsSync(dir)) continue;
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name.startsWith(".") || !existsSync(join(dir, e.name, "SKILL.md"))) continue;
       // Учёт канонический: ~/.claude может быть ссылкой (dotfiles)
       const prefix = `${pathKey(join(dir, e.name))}/`;
-      if (![...owned].some((f) => f.startsWith(prefix))) foreign.push(`~/${d}/${e.name}`);
+      if (![...owned].some((f) => f.startsWith(prefix))) foreign.push(shownPath(join(dir, e.name), machine.home));
     }
   }
 
@@ -344,6 +349,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const scan = configScan();
   const shapeErrors = [...scan.errors.values()].flat();
   if (shapeErrors.length) out.push(`Ошибки в файлах настроек (${shapeErrors.length}) — sync, которому нужен такой файл, откажет, пока их не исправить:`, ...shapeErrors.map((l) => "  " + l), "");
+  section("Папка настроек агента", "miksy пишет туда, откуда агент читает настройки; пока это не исправлено, sync этого агента не пишет", dirProblems);
   section("Конфликты первого sync", "файлы не записаны", blocked);
   section("Небезопасные права", "открытые пути local/ и права файлов miksy исправит sync/setup; о ссылках — в самих строках", permissions);
   section("Проекты без доверия", "причина для каждого агента; чужое доверие не меняется", trust);
@@ -489,7 +495,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   if (maybeOther.length) info.push(`Разделы дерева слоёв без папки на этой машине, но с похожей папкой (${maybeOther.length}) — если это раздел корня другой машины (там в machine.yaml { path: …, tree: <раздел> }), всё в порядке, ничего не делайте; если опечатка — переименуйте слой:`,
     ...maybeOther.map((d) => `  layers/tree/${d.path} ↔ в workspace есть ${d.suggestion}`));
   if (unmounted.length) info.push(`Части дерева слоёв, которых нет на этой машине (над ними нет корня workspace — для других машин): ${unmounted.join(", ")}`);
-  const env = environment({ env: process.env, home: machine.home, os: machine.os, bun: stableBun(process.execPath), agents: adapters.map((a) => a.id), engine: ENGINE, config: configRoot() });
+  const env = environment({ env: process.env, home: machine.home, os: machine.os, bun: stableBun(process.execPath), agents: adapters.map((a) => a.id), engine: ENGINE, config: configRoot(), setting: machine.dirSetting });
   if (env.length) info.push(`Окружение (${env.length}) — только сведения, miksy здесь ничего не меняет:`, ...env.map((l) => "  " + l));
   // Windows: команда miksy — miksy.cmd, а cmd раскрывает %ИМЯ% существующей переменной даже в кавычках — путь корня или
   // проекта с такой парой в команде miksy (в cmd и в PowerShell) дойдёт искажённым (круг 10n). Одиночный % и %ИМЯ%

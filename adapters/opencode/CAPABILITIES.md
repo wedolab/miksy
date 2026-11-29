@@ -136,6 +136,14 @@ miksy пишет настройки в формате **2.x**. `doctor` и ма�
   opencode через ACP может упасть; тогда своя запись `agent_servers` в Zed, запускающая установленный
   `opencode acp`.
 
+## XDG_CONFIG_HOME
+
+Круг 12m, вживую 2.1.4 (macOS, Windows; `opencode debug paths`, `debug config`): настройки — из `<XDG_CONFIG_HOME>/opencode`
+(`opencode.json`, `AGENTS.md`, `skills`), `~/.config/opencode` не читается. Данные, журнал и состояние — по
+`XDG_DATA_HOME`/`XDG_STATE_HOME`, от неё не зависят (список проектов из журнала — по-прежнему `~/.local/share`).
+miksy пишет глобальные настройки opencode в `<XDG_CONFIG_HOME>/opencode` (`src/agentdirs.ts`). `OPENCODE_CONFIG` и
+`OPENCODE_CONFIG_DIR` — добавочный конфиг поверх: только справка doctor.
+
 ## Не поддерживается
 
 - Agents, commands, permissions, policies, plugins, hooks — открытые вопросы.

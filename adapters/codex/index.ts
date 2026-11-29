@@ -8,6 +8,7 @@ import { gitStatusOf } from "../../src/sync";
 import { mcpTables, parseToml, tomlValue } from "../../src/toml";
 import { currentGlobal, currentProject, instructionFile, readConfig } from "./current";
 import { keepOwn } from "../../src/paths";
+import { homePath, shownPath } from "../../src/agentdirs";
 import { teamCollection } from "../../src/git";
 import { shimPath, shimState } from "../../src/shim";
 import { splitInstructions } from "../../src/instructions";
@@ -40,7 +41,9 @@ export const codex: Adapter = {
   title: "Codex",
   detect: { commands: ["codex"], dirs: [".codex"] },
   program: { name: "Codex", commands: ["codex"] },
-  envVars: [{ name: "CODEX_HOME", title: "Codex", std: (h) => join(h, ".codex"), replace: true }],
+  // CODEX_HOME (проверено вживую 0.163–0.164, круг 12m): AGENTS.md, config.toml с доверием проектов, .env и skills — из
+  // этой папки, ~/.codex не читается; ~/.agents/skills — по-прежнему. Папки нет — Codex не запускается
+  configDir: { env: "CODEX_HOME", parts: { ".codex": "" } },
   homeSkillsDir: ".agents/skills",
   teamImport: true,
   trust: codexTrust,
@@ -70,9 +73,10 @@ export const codex: Adapter = {
   nativeMcp,
   httpSecrets: "helper",
   projectMcp: "portable",
-  knownDirs: (machine) => Object.keys(readConfig(join(machine.home, ".codex", "config.toml")).projects ?? {}),
+  knownDirs: (machine) => Object.keys(readConfig(homePath(machine, "codex", ".codex/config.toml")).projects ?? {}),
   current: (target, machine) => target.scope === "global"
-    ? currentGlobal(machine.home) : currentProject(target.dir, machine.home, machine.os),
+    ? currentGlobal(machine.home, homePath(machine, "codex", ".codex"))
+    : currentProject(target.dir, machine.home, machine.os, homePath(machine, "codex", ".codex")),
 
   render(cfg, target, machine, ctx) {
     const files: RenderedFile[] = [];
@@ -83,9 +87,9 @@ export const codex: Adapter = {
 
     if (cfg.instructions.length) {
       if (isGlobal) {
-        const selected = instructionFile(join(machine.home, ".codex"));
+        const selected = instructionFile(homePath(machine, "codex", ".codex"));
         if (selected?.endsWith("/AGENTS.override.md")) {
-          warnings.push("инструкции codex: ~/.codex/AGENTS.override.md перекрывает AGENTS.md — инструкции не записаны");
+          warnings.push(`инструкции codex: ${shownPath(selected, machine.home)} перекрывает AGENTS.md — инструкции не записаны`);
         } else {
           files.push({ base: "home", path: ".codex/AGENTS.md", mode: "own", block: true, content: `${HEADER(cfg.layers)}\n\n${body}\n` });
         }
@@ -114,13 +118,15 @@ export const codex: Adapter = {
       // бэкапах) — doctor подсказывает строку
       if (machine.os !== "windows" && ["current", "legacy"].includes(shimState(shim))) {
         const line = `PATH="${dir}:\${PATH}"`;
+        const env = homePath(machine, "codex", ".codex/.env");
+        const shown = shownPath(env, machine.home);
         let foreign = false;
         try {
-          const parts = splitInstructions(readFileSync(join(machine.home, ".codex", ".env"), "utf8"));
+          const parts = splitInstructions(readFileSync(env, "utf8"));
           foreign = !parts.block && /\S/.test(parts.before + parts.after);
         } catch { /* файла нет; повреждённые маркеры — блок miksy ниже, apply скажет */ }
-        if (/["$`\\\r\n]/.test(dir)) advice.push(`Codex вне терминала (приложение, IDE) может не найти команду miksy: каталог ${dir} содержит " $ \` или \\ — в ~/.codex/.env не записан`);
-        else if (foreign) advice.push(`Codex вне терминала (приложение, IDE) может не найти команду miksy, которой запускаются MCP-серверы проектов: ~/.codex/.env — ваш файл, miksy его не меняет. Допишите в него строку: ${line}`);
+        if (/["$`\\\r\n]/.test(dir)) advice.push(`Codex вне терминала (приложение, IDE) может не найти команду miksy: каталог ${dir} содержит " $ \` или \\ — в ${shown} не записан`);
+        else if (foreign) advice.push(`Codex вне терминала (приложение, IDE) может не найти команду miksy, которой запускаются MCP-серверы проектов: ${shown} — ваш файл, miksy его не меняет. Допишите в него строку: ${line}`);
         else files.push({ base: "home", path: ".codex/.env", mode: "own", block: true, content: line + "\n" });
       }
       if (Object.keys(servers).length)

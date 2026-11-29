@@ -96,6 +96,11 @@ export interface Manifest {
   noModes?: string[];
   // Папки и файлы-обёртки, которые создал miksy (src/made.ts; круг 11v). Поля нет — учёт до 11v: ничего такого не убирается
   made?: Made;
+  // Папка настроек агента, куда miksy писал его домашние файлы (src/agentdirs.ts; круг 12m): id → папка. Нет записи —
+  // стандартная. Другая, чем сейчас, — переезд: записанное там sync снимает по учёту, корнем записи остаётся она
+  agentDirs?: Record<string, string>;
+  // Прежние папки агента, где в учёте ещё есть записи (снять не удалось: правка вручную, папка недоступна) — тоже корни
+  agentDirsWas?: Record<string, string[]>;
 }
 
 export const manifestPath = () => join(configRoot(), "local", "state", "manifest.json");
@@ -194,6 +199,8 @@ export function loadManifest(path = manifestPath()): Manifest {
     if (m.trustedBefore !== undefined && (!record(m.trustedBefore) || !Object.entries(m.trustedBefore).every(([id, v]) => id.includes("|") && typeof v === "string"))) throw new Error();
     if (m.builtinSkill !== undefined && typeof m.builtinSkill !== "string") delete m.builtinSkill; // справочное поле — без отказа
     if (m.noModes !== undefined && !names(m.noModes)) delete m.noModes; // справочное — без отказа (круг 12g)
+    if (m.agentDirs !== undefined && (!record(m.agentDirs) || !Object.values(m.agentDirs).every((v) => typeof v === "string"))) delete m.agentDirs; // справочное (круг 12m)
+    if (m.agentDirsWas !== undefined && (!record(m.agentDirsWas) || !Object.values(m.agentDirsWas).every((v) => names(v)))) delete m.agentDirsWas;
     if (m.made !== undefined && !validMade(m.made)) throw new Error();
     if (m.trustedFolder !== undefined && (!record(m.trustedFolder) || !Object.values(m.trustedFolder).every((v) => typeof v === "string"))) throw new Error();
     for (const [id, state] of Object.entries(m.targets)) {
@@ -249,7 +256,9 @@ export function normalizeManifest(m: Manifest, entries: [string, TargetState][] 
     ...(Object.keys(folders).length > 0 && { trustedFolder: folders }),
     ...(typeof m.builtinSkill === "string" && { builtinSkill: m.builtinSkill }),
     ...(Array.isArray(m.noModes) && m.noModes.length > 0 && { noModes: m.noModes }),
-    ...(normalizeMade(m.made) && { made: normalizeMade(m.made) }) };
+    ...(normalizeMade(m.made) && { made: normalizeMade(m.made) }),
+    ...(m.agentDirs && Object.keys(m.agentDirs).length > 0 && { agentDirs: Object.fromEntries(Object.entries(m.agentDirs).map(([k, v]) => [agentId(k), v])) }),
+    ...(m.agentDirsWas && Object.keys(m.agentDirsWas).length > 0 && { agentDirsWas: Object.fromEntries(Object.entries(m.agentDirsWas).map(([k, v]) => [agentId(k), v])) }) };
 }
 
 // Хеш записи, для которой при миграции нашлись разные значения и ни одно не совпало с диском:

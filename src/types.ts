@@ -1,4 +1,5 @@
 import type { Root } from "./roots";
+import type { AgentDir } from "./agentdirs";
 
 export type Os = "windows" | "macos" | "linux";
 
@@ -94,6 +95,14 @@ export interface Machine {
   // Серверы, выключенные на этой машине (local/machine.yaml mcp_off, miksy mcp off): в файле проекта — пустой сервер,
   // в остальные конфиги не пишутся (круг 11c)
   mcpOff?: string[];
+  // Папки настроек агентов не в стандартном месте (src/agentdirs.ts; круг 12m): id → папка. Нет — стандартные
+  agentDirs?: Record<string, AgentDir>;
+  // Куда miksy писал прошлый раз (учёт: Manifest.agentDirs) — корень записи при переезде папки
+  agentDirsWas?: Record<string, string[]>;
+  // Справка и проблемы о папках агентов (doctor, sync)
+  dirNotes?: string[];
+  dirProblems?: string[];
+  dirSetting?: Record<string, string>; // local/machine.yaml agent_dirs как записано (справка doctor, мастер)
 }
 
 export interface Sourced<T> {

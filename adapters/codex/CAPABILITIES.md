@@ -59,7 +59,12 @@ Codex — агент OpenAI. Режимы запуска, с которыми р
   без перезаписи.
 - `agents.codex.raw` перекрывает нативные поля, `agents.codex: skip` исключает сервер с
   предупреждением. `node_repl` — служебный сервер приложения Codex, `doctor` его не показывает.
-- Генерация рассчитана на стандартный `~/.codex`; произвольный `CODEX_HOME` не поддержан.
+- `CODEX_HOME` (круг 12m, вживую 0.163.0 macOS и 0.164.0 Windows, без модели — `debug prompt-input`, `mcp list`): `AGENTS.md`,
+  `config.toml` (MCP и `[projects]` доверия), `skills` — из этой папки, `~/.codex` не читается вовсе; `~/.agents/skills`
+  читается по-прежнему. Своё состояние (`installation_id`, `shell_snapshots`, `.sandbox_migration`, `skills/.system`, `tmp`,
+  на Windows ещё `.sandbox`) Codex пишет туда же. Папки нет — `failed to resolve CODEX_HOME`, Codex не стартует; путь
+  относительный — от каталога запуска. miksy пишет домашние файлы Codex в эту папку (`src/agentdirs.ts`). На Windows
+  Codex не смотрит на `USERPROFILE`/`HOME` — живые проверки только с `CODEX_HOME` на песочницу.
 
 ## Глобальный TOML-блок
 
