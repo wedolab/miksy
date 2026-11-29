@@ -4,7 +4,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { RestoreHome } from "../../src/adapter";
 import { writeAtomic } from "../../src/manifest";
-import { slash } from "../../src/paths";
+import { homeDir, slash } from "../../src/paths";
+import { shownPath } from "../../src/agentdirs";
 
 const win = process.platform === "win32";
 
@@ -20,6 +21,7 @@ export type ClaudePlan = {
   problem?: string; // перенос не идёт: почему (исправимо — код 1)
   warning?: string; // перенос не идёт, исправлять нечего (копия повреждена) — предупреждение, код по остальному
   data?: { global: Record<string, unknown>; projects: Record<string, Record<string, unknown>> }; // определения из копии
+  shown?: string; // нынешний .claude.json для вывода: «~/.claude.json» или путь в папке Claude (круг 12p)
 };
 
 type ClaudeDoc = { mcpServers?: Record<string, unknown>; projects?: Record<string, { mcpServers?: Record<string, unknown> } & Record<string, unknown>> } & Record<string, unknown>;
@@ -34,8 +36,10 @@ const sameDef = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify
 const own = (o: Record<string, unknown>, k: string, v: unknown) => Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
 
 // Что перенести из .claude.json копии в нынешний (значения в вывод не идут: в env и заголовках бывают токены)
+// shown — как назвать нынешний .claude.json в выводе: «~/.claude.json» или путь в папке Claude (CLAUDE_CONFIG_DIR; круг 12p)
+const shownLive = (liveJson: string) => shownPath(liveJson, homeDir());
 export function claudePlan(copyJson: string, liveJson: string): ClaudePlan {
-  const plan: ClaudePlan = { add: [], same: [], clash: [] };
+  const plan: ClaudePlan = { add: [], same: [], clash: [], shown: shownLive(liveJson) };
   let copy: ClaudeDoc;
   // Копия повреждена — исправлять нечего: предупреждение, не ошибка (рецензия 10c-2, С4); текст разбора в вывод не идёт:
   // в нём кусок файла (М3)
@@ -52,9 +56,9 @@ export function claudePlan(copyJson: string, liveJson: string): ClaudePlan {
     if (isObj(v) && isObj(v.mcpServers) && Object.keys(v.mcpServers).length) projects[p] = v.mcpServers;
   plan.data = { global, projects };
   if (!Object.keys(global).length && !Object.keys(projects).length) return plan;
-  if (!existsSync(liveJson)) return { ...plan, problem: "~/.claude.json нет: запустите Claude один раз, закройте его и повторите miksy restore" };
+  if (!existsSync(liveJson)) return { ...plan, problem: `${shownLive(liveJson)} нет: запустите Claude один раз, закройте его и повторите miksy restore` };
   let live: ClaudeDoc;
-  try { live = readDoc(liveJson); } catch { return { ...plan, problem: "~/.claude.json не прочитать (испорчен или занят): закройте Claude и повторите miksy restore" }; }
+  try { live = readDoc(liveJson); } catch { return { ...plan, problem: `${shownLive(liveJson)} не прочитать (испорчен или занят): закройте Claude и повторите miksy restore` }; }
   const sort = (here: Record<string, unknown> | undefined, from: Record<string, unknown>, project?: string, liveKey?: string, newProject?: boolean) => {
     for (const [name, def] of Object.entries(from)) {
       const s: ClaudeServer = { ...(project !== undefined && { project, liveKey }), name };
@@ -102,7 +106,7 @@ export function applyClaude(plan: ClaudePlan, liveJson: string, save: (path: str
     }
     if (!added.length) return { added };
     // Бэкап не вышел — файл не трогаем; причину (в ней нет содержимого файла) — в вывод
-    try { save(liveJson); } catch (e) { return { added: [], error: `~/.claude.json не сохранить в бэкап — файл не тронут (${(e as Error).message})` }; }
+    try { save(liveJson); } catch (e) { return { added: [], error: `${shownLive(liveJson)} не сохранить в бэкап — файл не тронут (${(e as Error).message})` }; }
     writeAtomic(liveJson, JSON.stringify(doc, null, 2) + (text.endsWith("\n") ? "\n" : ""), { sensitive: true });
     return { added };
   } catch (e) {
@@ -113,7 +117,7 @@ export function applyClaude(plan: ClaudePlan, liveJson: string, save: (path: str
       ? "не прочитать (повреждён или изменился во время работы): закройте Claude и повторите miksy restore"
       : code === "EBUSY" || code === "EPERM" || code === "EACCES" ? "занят или нет доступа: закройте Claude и повторите miksy restore"
       : `не записан (${code ?? "ошибка записи"}): закройте Claude и повторите miksy restore`;
-    return { added: [], error: `~/.claude.json ${why}` };
+    return { added: [], error: `${shownLive(liveJson)} ${why}` };
   }
 }
 
@@ -125,16 +129,17 @@ export const claudeRestoreHome: RestoreHome = {
   plan: claudePlan,
   apply: (m, live, save) => applyClaude(m as ClaudePlan, live, save),
   describe: (m, later) => {
-    const out = ["\n~/.claude.json целиком не возвращается: в нём Claude хранит вход и список проектов."];
+    const file = m.shown ?? "~/.claude.json";
+    const out = [`\n${file} целиком не возвращается: в нём Claude хранит вход и список проектов.`];
     if (m.add.length && !m.problem) out.push(`  Допишу MCP-серверы Claude из копии (${m.add.length}): ${m.add.map((s) => where(s) + (s.newProject ? " — проекта нет в списке Claude, запись проекта появится" : "")).join(", ")}`);
     if (m.clash.length) out.push(`  Не трогаю — на месте сервер с тем же именем, но другой (${m.clash.length}): ${m.clash.map(where).join(", ")}`);
     if (m.same.length) out.push(`  Уже на месте: ${m.same.map(where).join(", ")}`);
     if (m.problem) out.push(`  MCP-серверы Claude не перенесу: ${m.problem}.`);
     if (m.warning) out.push(`  Предупреждение: ${m.warning}. Остальное это не задерживает.`);
-    if (later.length) out.push(`  Серверы проектов Claude перенесу после miksy clean --all (в ~/.claude.json ещё серверы проектов, записанные miksy): ${later.map(where).join(", ")}`);
+    if (later.length) out.push(`  Серверы проектов Claude перенесу после miksy clean --all (в ${file} ещё серверы проектов, записанные miksy): ${later.map(where).join(", ")}`);
     return out;
   },
   doneNote: (m) => `${m.clash.length ? " (кроме серверов Claude с тем же именем — они ваши)" : ""}${m.warning ? " (кроме серверов Claude — см. предупреждение)" : ""}`,
-  added: (items) => `✓ MCP-серверы Claude дописаны в ~/.claude.json: ${items.map(where).join(", ")}`,
+  added: (items, m) => `✓ MCP-серверы Claude дописаны в ${m?.shown ?? "~/.claude.json"}: ${items.map(where).join(", ")}`,
   failed: (error) => `не перенесены MCP-серверы Claude — ${error}`,
 };

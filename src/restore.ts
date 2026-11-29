@@ -433,7 +433,7 @@ export function runRestore(arg: string | undefined, flags: Record<string, string
   const cl: { added: HomeItem[]; error?: string } = c && rh && !c.problem ? rh.apply(c, place(rh.file), saver.save) : { added: [] };
   log("");
   if (res.done.length) log(`✓ вернулось: ${files(res.done.length)}`);
-  if (cl.added.length && rh) log(rh.added(cl.added));
+  if (cl.added.length && rh) log(rh.added(cl.added, c ?? undefined));
   if (saver.dir()) log(`  прежние версии затёртых файлов — в ${saver.dir()}/`);
   if (res.replacedLinks.length) log(`  заменённые ссылки (в бэкап не сохраняются) вели на: ${res.replacedLinks.map((l) => `${tilde(l.rel)} → ${l.to}`).join(", ")}`);
   for (const f of res.failed) log(`не возвращён: ${tilde(f.rel)} — ${f.why}`);

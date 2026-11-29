@@ -43,7 +43,7 @@ import { deliveredSkillNames, deliveryOrder } from "./registry";
 import { backupsRefusal, checkLocalAccess, ensurePrivateLocal, noPermsText, tolerateOpenLocal, linkedDir, localAccessText, neededSecrets, pruneSecretFiles, secretFileState, secretsDir, secretWritable, writeSecretFiles } from "./secretfiles";
 import { freshNoModes, noModesText, resetModes } from "./modes";
 import { acquireLock, holderText, otherWriter, releaseLock } from "./runlock";
-import { awayDirs, dirChange, dirNote, missingText, moveText, noteAgentDir, shownPath } from "./agentdirs";
+import { awayDirs, dirChange, dirNote, foundDirs, missingText, moveText, noteAgentDir, shownPath } from "./agentdirs";
 import { updateNotice } from "./updatecheck";
 
 // Ссылка (в том числе битая)
@@ -1830,7 +1830,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       const raw = (parseYaml(text) as { agents?: unknown } | null)?.agents;
       const listed = Array.isArray(raw) ? raw.map(String) : null;
       const known = Object.keys(ADAPTERS);
-      const found = detectAgents(machine.home);
+      const found = detectAgents(machine.home, undefined, foundDirs({ home: machine.home, os: machine.os, setting: machine.dirSetting }));
       const onMachine = new Set([...found.inPath, ...found.dirOnly.map((d) => d.id)]);
       const [verb, name] = positional;
       if (verb === "dir") { code = agentDirCommand(name, positional[2], flags, file, text, machine); break; }

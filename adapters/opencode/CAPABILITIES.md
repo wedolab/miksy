@@ -142,7 +142,9 @@ miksy пишет настройки в формате **2.x**. `doctor` и ма�
 (`opencode.json`, `AGENTS.md`, `skills`), `~/.config/opencode` не читается. Данные, журнал и состояние — по
 `XDG_DATA_HOME`/`XDG_STATE_HOME`, от неё не зависят (список проектов из журнала — по-прежнему `~/.local/share`).
 miksy пишет глобальные настройки opencode в `<XDG_CONFIG_HOME>/opencode` (`src/agentdirs.ts`). `OPENCODE_CONFIG` и
-`OPENCODE_CONFIG_DIR` — добавочный конфиг поверх: только справка doctor.
+`OPENCODE_CONFIG_DIR` — добавочный конфиг поверх: только справка doctor. `CLAUDE_CONFIG_DIR` opencode не знает (строки нет
+в исполняемом файле 2.1.4, macOS; круг 12p): skills Claude (Claude-совместимость) читает только из `~/.claude/skills` —
+при папке Claude не в стандартном месте skills, которые туда пишет miksy, opencode не видит, и дубля нет.
 
 ## Не поддерживается
 

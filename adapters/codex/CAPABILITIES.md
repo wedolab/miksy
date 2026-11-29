@@ -64,7 +64,9 @@ Codex — агент OpenAI. Режимы запуска, с которыми р
   читается по-прежнему. Своё состояние (`installation_id`, `shell_snapshots`, `.sandbox_migration`, `skills/.system`, `tmp`,
   на Windows ещё `.sandbox`) Codex пишет туда же. Папки нет — `failed to resolve CODEX_HOME`, Codex не стартует; путь
   относительный — от каталога запуска. miksy пишет домашние файлы Codex в эту папку (`src/agentdirs.ts`). На Windows
-  Codex не смотрит на `USERPROFILE`/`HOME` — живые проверки только с `CODEX_HOME` на песочницу.
+  Codex не смотрит на `USERPROFILE`/`HOME` — живые проверки только с `CODEX_HOME` на песочницу. `.env`: с `CODEX_HOME`
+  Codex читает `$CODEX_HOME/.env` и раскрывает `${PATH}`, а `~/.codex/.env` не читает (круг 12p, 0.163.0 macOS, без входа —
+  окружение команды `codex sandbox -- /usr/bin/env`).
 
 ## Глобальный TOML-блок
 

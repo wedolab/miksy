@@ -14,11 +14,13 @@ export const agentId = (id: string) => aliasesOf()[id] ?? id;
 
 // Какие агенты есть на машине: команда в PATH или (отдельно) только каталог настроек — агент бывает только в
 // редакторе (Zed), без команды в PATH (адаптер: detect)
-export function detectAgents(home: string, which: (cmd: string) => string | null = (c) => Bun.which(c)) {
+// own — папки настроек агентов не в стандартном месте (src/agentdirs.ts: foundDirs; круг 12p): агент только с CODEX_HOME и т. п.
+// и без команды в PATH находится и по ней
+export function detectAgents(home: string, which: (cmd: string) => string | null = (c) => Bun.which(c), own: Record<string, string> = {}) {
   const inPath: string[] = [], dirOnly: { id: string; dir: string }[] = [];
   for (const { id, detect } of Object.values(ADAPTERS)) {
     if (detect.commands.some((c) => which(c))) { inPath.push(id); continue; }
-    const dir = detect.dirs.map((d) => join(home, d)).find((d) => existsSync(d));
+    const dir = [...(own[id] ? [own[id]] : []), ...detect.dirs.map((d) => join(home, d))].find((d) => existsSync(d));
     if (dir) dirOnly.push({ id, dir: slash(dir) });
   }
   return { inPath, dirOnly };

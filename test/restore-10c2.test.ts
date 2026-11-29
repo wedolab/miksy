@@ -148,7 +148,9 @@ test("М3: ~/.claude.json испорчен между планом и запис
   const plan = claudePlan(copy, live);
   writeFileSync(live, '{ "oauth": sk-ant-secret-token');
   const res = applyClaude(plan, live, () => {});
-  expect(res.error).toBe("~/.claude.json не прочитать (повреждён или изменился во время работы): закройте Claude и повторите miksy restore");
+  // Путь — как файл называется для этого процесса (круг 12p: «~/…» только под его домашним каталогом; дом заготовки — другой)
+  expect(res.error).toBe(`${live} не прочитать (повреждён или изменился во время работы): закройте Claude и повторите miksy restore`);
+  expect(res.error).not.toContain("sk-ant");
 });
 
 test("М4: файлы входа — без учёта регистра (.Credentials.json, Auth.json не возвращаются)", () => {

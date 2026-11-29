@@ -120,6 +120,8 @@ export const opencode: Adapter = {
           ...skillFileFlags(item, f),
         });
       }
+      // Буквальный ~/.claude/skills, а не папка Claude: opencode CLAUDE_CONFIG_DIR не знает (строки нет в исполняемом файле
+      // 2.1.4; круг 12p) и skills Claude читает только оттуда — при CLAUDE_CONFIG_DIR дубля нет
       if (isGlobal && existsSync(join(machine.home, ".claude", "skills", item.name, "SKILL.md")))
         warnings.push(`skill ${item.name}: уже есть в ~/.claude/skills (пишет адаптер claude, opencode подхватывает сам) — будет дубликат с предупреждением «duplicate skill name» в логе`);
     }

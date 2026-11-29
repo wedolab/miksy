@@ -170,14 +170,15 @@ export interface Adapter {
 export type HomeItem = { project?: string; name: string; liveKey?: string; newProject?: boolean };
 // add — недостающие (допишутся), same — уже на месте, clash — на месте другое с тем же именем (не трогается); problem —
 // перенос не идёт, исправимо (код 1); warning — не идёт, исправлять нечего; data — что дописывать (адаптеру)
-export type HomeMerge = { add: HomeItem[]; same: HomeItem[]; clash: HomeItem[]; problem?: string; warning?: string; data?: unknown };
+// shown — как назвать домашний файл в выводе (папка настроек агента не стандартная — его путь; круг 12p)
+export type HomeMerge = { add: HomeItem[]; same: HomeItem[]; clash: HomeItem[]; problem?: string; warning?: string; data?: unknown; shown?: string };
 export interface RestoreHome {
   file: string; // относительно ~ (и копии)
   plan(copyFile: string, liveFile: string): HomeMerge;
   apply(m: HomeMerge, liveFile: string, save: (path: string) => void): { added: HomeItem[]; error?: string };
   describe(m: HomeMerge, later: HomeItem[]): string[]; // раздел плана в выводе
   doneNote(m: HomeMerge): string; // дополнение к «Всё из копии уже на месте»
-  added(items: HomeItem[]): string; // строка итога: что дописано
+  added(items: HomeItem[], m?: HomeMerge): string; // строка итога: что дописано
   failed(error: string): string; // строка итога: что не перенесено
 }
 

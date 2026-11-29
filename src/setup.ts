@@ -23,7 +23,7 @@ import { stableBun } from "./launch";
 import { baseVersion, engineVersion, newerLedger, packageVersion } from "./version";
 import { isDeepStrictEqual } from "node:util";
 import { environment } from "./environ";
-import { anyHomePath, resolveAgentDirs, shownPath } from "./agentdirs";
+import { anyHomePath, foundDirs, resolveAgentDirs, shownPath } from "./agentdirs";
 import { ADAPTERS, agentsFor, allTargets, globalTarget, listGroups } from "./registry";
 import type { McpServer, Os, Tool } from "./types";
 import { count } from "./plural";
@@ -691,7 +691,7 @@ export function setup(o: SetupOptions): number {
   }
   const listedIds = listed ? listed.map(agentId) : null;
   const known = keptAgents ?? listedIds ?? [];
-  const detected = detectAgents(home, (c) => sys.which(c));
+  const detected = detectAgents(home, (c) => sys.which(c), foundDirs({ home, os }));
   const viaDir = detected.dirOnly.filter((d) => !known.includes(d.id)).filter((d) => {
     if (ask) return ask.yes(`${d.id}: команды нет в PATH, но есть ${d.dir} — настраивать этого агента (например, он у вас в редакторе)?`);
     log(`• ${d.id}: команды нет в PATH, но есть ${d.dir} — пользуетесь им (например, через редактор)? Подключить — miksy agent add ${d.id}`);

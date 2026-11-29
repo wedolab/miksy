@@ -252,3 +252,10 @@ export function awayDirs(machine: Pick<Machine, "agentDirs" | "agentDirsWas">, i
   const now = machine.agentDirs?.[agentId(id)];
   return (machine.agentDirsWas?.[agentId(id)] ?? []).filter((d) => !(now && same(d, now.dir)) && !existsSync(d));
 }
+
+// Папки настроек агентов, которые есть на диске (для поиска агентов на машине: агент только с CODEX_HOME и т. п. и без
+// команды в PATH; круг 12p): все адаптеры с configDir, значение — как у resolveAgentDirs; id → папка настроек агента
+export function foundDirs(i: { home: string; os: Os; env?: Env; setting?: Record<string, string> }): Record<string, string> {
+  const r = resolveAgentDirs({ agents: Object.keys(ADAPTERS), setting: i.setting ?? {}, env: i.env ?? process.env, os: i.os, home: i.home });
+  return Object.fromEntries(Object.entries(r.dirs).filter(([, d]) => !d.missing).map(([id, d]) => [id, configFolder(d.dir, d.parts)]));
+}
