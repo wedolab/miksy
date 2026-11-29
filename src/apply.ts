@@ -17,7 +17,7 @@ import { configRoot } from "./load";
 import { ensurePrivateLocal } from "./secretfiles";
 import { modesWork, modeSys, noModeAt, setMode } from "./modes";
 import { aliasesOf } from "./agentid";
-import { allMiksyLines, blocksOf, coveredBy, type ExcludeBlock, lineAlive, removeBlock, setBlock } from "./excludeblocks";
+import { allMiksyLines, blocksOf, coveredBy, exactLine, excludeLine, type ExcludeBlock, lineAlive, lineRel, removeBlock, setBlock } from "./excludeblocks";
 import { ensureMachineId, machineId, machineUnknown, noteSkipped } from "./machineid";
 import { editToValue, JsoncError, parseJsonc, readJsoncText, sameValue } from "./jsonc";
 import { definitionHash, differingFields, mcpTables, ownedTomlParts, parseToml, removeTables, replaceOwnedMcp, splitToml, stripMarkers } from "./toml";
@@ -113,15 +113,23 @@ function occupiedParent(path: string, base: string): string | null {
 const escapeDir = (d: string) => d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const collectionRx = () => new RegExp(`^((${[...new Set(Object.values(ADAPTERS).flatMap((a) => a.collections ?? []))].map(escapeDir).join("|")})\\/[^/]+)\\/`);
 
-// Строки exclude: файлы проекта; для skills и plugins — их каталоги, если в каталоге нет чужого
-// файла с конфликтом (open): тогда — точные строки файлов, чтобы чужой файл оставался виден git
-export function excludeLines(paths: string[], open: string[] = []): string[] {
-  const lines = paths.map((p) => {
-    const m = p.match(collectionRx());
-    if (m && !open.some((o) => fold(o).startsWith(fold(m[1] + "/")))) return "/" + m[1] + "/";
-    return "/" + p;
-  });
-  return [...new Set(lines)].sort();
+// Строки exclude: по строке на файл проекта, и в каталогах skills и плагина тоже (круг 12n): строка каталога прятала бы
+// от git и файлы, которые туда положил пользователь, а miksy о них не знает. Прежние версии писали строку каталога —
+// её miksy читает (coveredBy), но не пишет
+export function excludeLines(paths: string[]): string[] {
+  return [...new Set(paths.map(excludeLine))].sort();
+}
+
+// Блок изменился только формой (круг 12n): строки каталогов прежних версий заменены строками файлов под ними, экранирование
+// — то же. Такую замену sync пишет тихо, doctor её не считает «устарело»
+function sameButShape(was: string[], now: string[]): boolean {
+  const dirs = was.filter((l) => l.endsWith("/"));
+  if (!dirs.length && was.every((l) => exactLine(now, lineRel(l))) && now.every((l) => exactLine(was, lineRel(l)))) return true;
+  const wasFiles = was.filter((l) => !l.endsWith("/")).map(lineRel);
+  const nowRels = now.map(lineRel);
+  return wasFiles.every((r) => nowRels.includes(r.normalize("NFC")))
+    && nowRels.every((r) => wasFiles.includes(r) || coveredBy(dirs, r))
+    && dirs.every((d) => nowRels.some((r) => coveredBy([d], r)));
 }
 
 // Файл проекта, который явно сделал miksy, хотя учёта о нём нет (учёт забыт — clean --forget, а диск вернулся).
@@ -386,7 +394,19 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   const fresh = target.scope === "project" && !Object.keys(prev.files).some((p) => inside(p, target.dir)) && !Object.keys(prev.blocks ?? {}).length;
   // Файл проекта под строкой блока (точной — всегда, каталога — только fresh): по логическому пути и по
   // физическому (через свою ссылку каталога)
-  const coveredRel = (rel: string) => current.includes(`/${rel}`) || (fresh && coveredBy(current, rel));
+  const coveredRel = (rel: string) => exactLine(current, rel) || (fresh && coveredBy(current, rel));
+  // Точные строки своего блока этой машины (с меткой; круг 12n): в «забытом» проекте файл под такой строкой — файл miksy
+  // при любом тексте (строку файла miksy пишет только для своего файла), как файл с шапкой
+  const mine = [...new Set(ownMarked.filter((b) => b.machine === myId && myId).flatMap((b) => b.lines))];
+  // Обычный файл (не ссылка), не отслеживается git и не во вложенном репо — только такой узнаётся по точной строке
+  const plainFile = (p: string) => { try { const st = lstatSync(p); return st.isFile() && !st.isSymbolicLink() && !gitRefusal(p); } catch { return false; } };
+  // Запись: файл вне учёта под такой строкой — файл miksy и после первого sync, снявшего отметку «забыт» (строка остаётся,
+  // пока файл в конфликте). Удаление ненужного — только в «забытом» проекте (цикл gone ниже требует отметку)
+  // Только файлы в каталогах skills и плагина (коллекции адаптеров): там всё — файлы miksy целиком. Файл правил с блоком
+  // (CLAUDE.local.md) и личный файл агента с одобрениями miksy (.claude/settings.local.json) — общие с пользователем, их
+  // точная строка — не «весь файл miksy»
+  const exactMine = (rel: string, path: string) => target.scope === "project" && collectionRx().test(rel)
+    && (exactLine(mine, rel) || (inside(pathKey(path), target.dir) && exactLine(mine, relOf(pathKey(path)))));
   const covered = (rel: string, path: string) => target.scope === "project" && (coveredRel(rel) || (inside(pathKey(path), target.dir) && coveredRel(relOf(pathKey(path)))));
 
   // Файлы целиком
@@ -498,7 +518,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     // уликам miksy, только в проекте) — без оригинала: восстанавливать нечего, clean его удалит
     // Файл под строкой блока другой машины (общая папка) — тоже файл miksy: без оригинала (круг 10z)
     const known = f.base === "project" && target.scope === "project" && exists && !recorded
-      && (otherMachine(f.path, path) || miksyMade(path, { rendered: content, covered: covered(f.path, path) }));
+      && (otherMachine(f.path, path) || miksyMade(path, { rendered: content, covered: covered(f.path, path) }) || (exactMine(f.path, path) && plainFile(path)));
     // known — и у конфликта и перезаписи узнанного файла: для проверки доверия в sync он свой, а не чужой конфиг; в
     // просмотре miksy trust конфликтный — чужой (trust.ts, own)
     const x = { ...(f.executable && { executable: true }), ...(f.mode === "own" && f.mcp?.format === "toml" && { toml: true }), roots, beforeHash: onDisk ?? sha(""), ...(exists && !recorded && !known && { original: true }), ...(known && { known: true }) };
@@ -593,12 +613,13 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   // физический путь) уходят вместе с ними, у удаляемого — после удаления
   const gone = new Map<string, "delete" | "block">();
   const goneLines = new Map<string, "delete" | "block">();
+  const goneRels = new Set<string>(); // пути проекта этих строк
   for (const line of target.scope === "project" && mark ? current : []) {
-    const r = line.slice(1);
+    const r = lineRel(line);
     if (line.endsWith("/") || !safeRelative(r)) continue;
     const path = abs("project", r);
     const key = pathKey(path);
-    if (gone.has(key)) { goneLines.set(line, gone.get(key)!); continue; }
+    if (gone.has(key)) { goneLines.set(line, gone.get(key)!); goneRels.add(r); continue; }
     if (wanted.has(key) || key in prev.files || key in (prev.blocks ?? {}) || owners.has(key) || !inside(key, target.dir)) continue;
     try { if (lstatSync(path).isSymbolicLink() || !statSync(path).isFile()) continue; } catch { continue; }
     if (gitRefusal(path) || gitRefusal(key)) continue;
@@ -606,10 +627,11 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     let parts: ReturnType<typeof splitInstructions> | null = null;
     try { parts = splitInstructions(text); } catch { /* повреждённые маркеры — не улика */ }
     if (parts?.block) actions.push({ kind: "block", abs: key, content: joinOutside(parts.before, parts.after), hash: null, beforeHash: sha(text), roots: [target.dir], known: true });
-    else if (headerMark(text)) actions.push({ kind: "delete", abs: key, roots: fileRoots, beforeHash: sha(text), known: true });
+    else if (headerMark(text) || exactMine(r, path)) actions.push({ kind: "delete", abs: key, roots: fileRoots, beforeHash: sha(text), known: true });
     else continue;
     gone.set(key, parts?.block ? "block" : "delete");
     goneLines.set(line, gone.get(key)!);
+    goneRels.add(r);
   }
 
   // Слияние ключей: владеем отдельными именами внутри объекта (например, MCP-серверами)
@@ -945,29 +967,24 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
         // Блок как улика — у файла с блоком в выводе и у файла под точной строкой блока (CLAUDE.local.md, который
         // miksy сейчас не пишет: например, в проекте появился вложенный репо)
         return existsSync(abs) && statSync(abs).isFile() && untracked(r)
-          && miksyMade(abs, { rendered: f?.content, covered: coveredRel(r), block: !!f?.block || current.includes(`/${r}`) });
+          && (miksyMade(abs, { rendered: f?.content, covered: coveredRel(r), block: !!f?.block || exactLine(current, r) }) || (exactMine(r, abs) && plainFile(abs)));
       };
       // Файлы, из которых этот план убирает своё: удаление, снятие блока, возврат оригинала
       const removing = new Set(actions.filter((a) => inProject(a.abs) && (a.kind === "delete" || a.kind === "restore" || (a.kind === "block" && !a.hash))).map((a) => rel(a.abs)));
       const marked = [...new Set(current.flatMap((l) => {
-        const r = l.replace(/^\//, "").replace(/\/$/, "");
+        const r = lineRel(l);
         if (!r) return [];
         return l.endsWith("/") ? filesUnder(join(target.dir, r), r) : [r];
-      }))].filter((r) => !removing.has(r) && !goneLines.has(`/${r}`)
-        && (wanted.has(pathKey(join(target.dir, r))) || (!result.clean && current.includes(`/${r}`))) && made(r));
-      // Чужие файлы, на которые выдан конфликт, строкой каталога не скрываем (С8): не из учёта и не miksy
-      const open = conflicts.filter((a) => inProject(a.abs) && existsSync(a.abs) && statSync(a.abs).isFile() && !(pathKey(a.abs) in prev.files) && !marked.includes(rel(a.abs)))
-        .flatMap((a) => [rel(a.abs), rel(pathKey(a.abs))]);
+      }))].filter((r) => !removing.has(r) && !goneRels.has(r)
+        && (wanted.has(pathKey(join(target.dir, r))) || (!result.clean && exactLine(current, r))) && made(r));
       // Файл одобрений серверов .mcp.json, пока в нём есть одобренные miksy (после этого плана)
       const approvals = new Set(Object.entries(prev.approvals ?? {}).filter(([, ns]) => ns.length).map(([p]) => p));
       for (const a of actions) if (a.kind === "approve") { if (a.own.length) approvals.add(pathKey(a.abs)); else approvals.delete(pathKey(a.abs)); }
       const approvalPaths = [...approvals].filter((p) => inProject(p) && !tracked.has(rel(p))).map(rel);
-      // Строка файла miksy вне учёта — та, что уже есть в блоке; строка каталога, в котором чужой конфликтный
-      // файл, сужается до строки самого файла
-      const markedLines = marked.flatMap((r) => current.filter((c) => coveredBy([c], r))
-        .filter((c) => !c.endsWith("/") || !open.some((o) => fold(`/${o}`).startsWith(fold(c)))));
-      const lines = [...new Set([...excludeLines([...ownedPaths, ...kept, ...approvalPaths], open), ...markedLines])].sort();
-      const pre = [...new Set([...lines, ...excludeLines(deleting).filter((l) => current.includes(l)), ...[...goneLines].filter(([, k]) => k === "delete").map(([l]) => l)])].sort();
+      // Файл miksy вне учёта, уже скрытый строкой блока (точной или каталога прежней версии), — точной строкой (круг 12n)
+      const lines = excludeLines([...ownedPaths, ...kept, ...approvalPaths, ...marked]);
+      // Удаляемые и снимаемые файлы скрыты до конца apply — их точными строками, если блок их скрывал
+      const pre = [...new Set([...lines, ...excludeLines(deleting).filter((l) => coveredBy(current, lineRel(l))), ...[...goneLines].filter(([, k]) => k === "delete").map(([l]) => l)])].sort();
       // Блок под прежним именем агента (miksy:gemini): его строки — текущие, запись заменит его новым
       // Строки блоков других машин, за которыми нет файла, снимаются (скрывать нечего); блок без строк — убирается.
       // Облако может принести exclude раньше файлов — машина-хозяин вернёт строку своим sync; повтор sync без изменений
@@ -984,10 +1001,12 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       // изменения: сравнивается только то, что переходит в свой блок
       const plainRest = plainBlocks.flatMap((b) => plainFix.find((x) => x.b === b)?.keep ?? b.lines);
       const was = transition ? current.filter((l) => !plainRest.includes(l)) : current;
-      const ownChange = !same(was, lines) || !same(pre, lines) || legacyBlock;
+      // Только форма блока (строки каталогов прежних версий → строки файлов, экранирование) — тихо (круг 12n)
+      const reshape = !same(was, lines) && same(pre, lines) && !legacyBlock && sameButShape(was, lines);
+      const ownChange = (!same(was, lines) && !reshape) || !same(pre, lines) || legacyBlock;
       // Переход: первый sync новой версии записывает свой блок с меткой, даже если других изменений нет (тихо)
       const remark = transition && !result.clean && lines.length > 0;
-      if (ownChange || others.length || plainFix.length || remark)
+      if (ownChange || others.length || plainFix.length || remark || reshape)
         actions.push({ kind: "exclude", abs: ex.path, roots: [ex.root], lines, ...(!same(pre, lines) && { pre }), owner: blockOwner, current, ...(claim.length && { claim }),
           ...((others.length || plainFix.length) && { others: [...others, ...plainFix].map((x) => ({ owner: x.b.owner, machine: x.b.machine, lines: x.keep })) }),
           ...(others.length && { dropped: others.flatMap((x) => x.b.lines.filter((l) => !x.keep.includes(l))) }),

@@ -377,7 +377,8 @@ describe("B.8: оригинал файла пользователя после �
 });
 
 describe("рецензия круга 6w", () => {
-  test("п. 1: Antigravity — ненужные файлы плагина после «забыть» (точной строки нет): не удаляются, после clean их видит git", () => {
+  // Круг 12n: файлы плагина под точными строками своего блока — файлы miksy; ненужные после «забыть» sync убирает с бэкапом
+  test("п. 1: Antigravity — ненужные файлы плагина после «забыть» (точные строки своего блока) убираются с бэкапом", () => {
     const f = rootsFixture(["antigravity"]);
     const app = `${f.archive}/Acme/app`;
     put(`${f.config}/layers/tree/Archive/skills/sk/SKILL.md`, "---\nname: sk\ndescription: d\n---\nbody\n");
@@ -389,18 +390,21 @@ describe("рецензия круга 6w", () => {
     rmSync(`${f.config}/layers/tree/instructions`, { recursive: true });
     rmSync(`${f.config}/layers/acme/instructions`, { recursive: true });
     rmSync(`${f.config}/layers/tree/mcp/ws.yaml`);
-    expectCode(f.run(["sync", app]), 0);
-    expect(read(rules)).toBe(text);
+    const s = f.run(["sync", app]);
+    expectCode(s, 0);
+    expect(s.out, said(s)).toContain("rules/AGENTS.md (файл miksy, которого не было в учёте, — больше не нужен)");
+    expect(existsSync(rules)).toBe(false);
+    expect(existsSync(`${app}/.agents/plugins/miksy/mcp_config.json`)).toBe(false);
     expectCode(f.run(["clean", app]), 0);
-    expect({ rules: read(rules), line: exclude(app).includes("/.agents/plugins/miksy/"), git: status(app).split("\n").filter(Boolean).sort() })
-      .toEqual({ rules: text, line: false, git: ["?? .agents/plugins/miksy/mcp_config.json", "?? .agents/plugins/miksy/rules/AGENTS.md"] });
+    expect({ line: exclude(app).includes("/.agents/plugins/miksy/"), git: status(app).split("\n").filter(Boolean).sort() })
+      .toEqual({ line: false, git: [] });
   }, 120000);
 
   test("п. 2: файл пользователя с шапкой miksy в каталоге плагина и чужой конфликтный файл рядом — точной строки не получает, sync и clean его не удаляют", () => {
     const f = cliFixture({ agents: ["antigravity"], projects: ["Org/p1"] });
     const p1 = `${f.ws}/Org/p1`;
     expectCode(f.run(["sync", "--all", "--yes"]), 0);
-    expect(exclude(p1)).toContain("/.agents/plugins/miksy/\n");
+    expect(exclude(p1)).toContain("/.agents/plugins/miksy/plugin.json\n");
     const notes = `${p1}/.agents/plugins/miksy/notes.md`;
     const mine = "<!-- Сгенерировано miksy (слои: workspace). Не править вручную — изменения вносить в конфигурацию miksy (слои). -->\n\n# мои заметки\n";
     put(notes, mine);
@@ -430,7 +434,8 @@ describe("рецензия круга 6w", () => {
     expect(local(app).enabledMcpjsonServers ?? []).toEqual([]);
   }, 120000);
 
-  test("п. 4: повторный clean цели без учёта ничего не меняет — строки, оставленные первым clean, на месте, git не видит файлы miksy", () => {
+  // Круг 12n: skill под точной строкой своего блока первый clean убирает с бэкапом — вместе со строкой
+  test("п. 4: повторный clean цели без учёта ничего не меняет — первый убрал skill по точной строке, git пуст", () => {
     const f = rootsFixture(["codex"]);
     const app = `${f.archive}/Acme/app`;
     put(`${f.config}/layers/tree/Archive/skills/sk/SKILL.md`, "---\nname: sk\ndescription: d\n---\nbody\n");
@@ -440,7 +445,8 @@ describe("рецензия круга 6w", () => {
     const after1 = { line: exclude(app).includes("/.agents/skills/sk/"), git: status(app), config: existsSync(`${app}/.codex/config.toml`) };
     const c2 = f.run(["clean", app]);
     const after2 = { line: exclude(app).includes("/.agents/skills/sk/"), git: status(app), config: existsSync(`${app}/.codex/config.toml`) };
-    expect({ after1, after2, c2: c2.out.includes("изменений нет") }).toEqual({ after1: { line: true, git: "", config: false }, after2: { line: true, git: "", config: false }, c2: true });
+    expect({ after1, after2, c2: c2.out.includes("изменений нет") }).toEqual({ after1: { line: false, git: "", config: false }, after2: { line: false, git: "", config: false }, c2: true });
+    expect(existsSync(`${app}/.agents/skills/sk/SKILL.md`)).toBe(false);
     expect(Object.keys(ledger(f.config).targets).filter((k) => k.endsWith("/Acme/app"))).toEqual([]);
   }, 120000);
 });

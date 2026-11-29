@@ -169,7 +169,8 @@ describe("antigravity adapter", () => {
       });
     });
 
-    test("plan исключает /.agents/plugins/miksy/ через .git/info/exclude и защищает отслеживаемые файлы", () => {
+    // Круг 12n: строка на файл, а не на каталог плагина — свой файл пользователя в каталоге git видит
+    test("plan исключает файлы плагина через .git/info/exclude (строка на файл) и защищает отслеживаемые файлы", () => {
       const { cfg, machine, project } = fixture();
       expectCode(Bun.spawnSync(["git", "init", "--quiet", project]), 0);
 
@@ -178,7 +179,11 @@ describe("antigravity adapter", () => {
       const excludeAction = actionsUntracked.find((a) => a.kind === "exclude");
       expect(excludeAction).toBeDefined();
       expect(excludeAction && excludeAction.kind === "exclude" ? excludeAction.lines : []).toEqual([
-        "/.agents/plugins/miksy/",
+        "/.agents/plugins/miksy/mcp_config.json",
+        "/.agents/plugins/miksy/plugin.json",
+        "/.agents/plugins/miksy/rules/AGENTS.md",
+        "/.agents/plugins/miksy/skills/s/SKILL.md",
+        "/.agents/plugins/miksy/skills/s/sub/res.txt",
       ]);
 
       // Если файл плагина попал в git — plan выдаёт конфликт

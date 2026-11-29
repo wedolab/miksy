@@ -65,14 +65,27 @@ export function setBlock(text: string, owner: string, machine: string | null, li
   return removeBlock(text, owner, machine).replace(/\n*$/, "") + `\n${body}\n`;
 }
 
-// Покрывает ли строка блока exclude (точная строка файла или строка каталога) путь проекта rel
-export const coveredBy = (lines: string[], rel: string) => lines.some((l) => l === `/${rel}` || (l.endsWith("/") && `/${rel}`.startsWith(l)));
+// Строка exclude файла проекта rel (круг 12n): точная, с экранированием по правилам gitignore — «\» и знаки шаблона
+// [ * ? везде, # и ! в начале имени, пробелы в конце; Unicode — NFC (git на macOS сравнивает в NFC, имя из слоя на APFS
+// бывает NFD); на Linux и Windows git сравнивает имена как есть — там без приведения. Проверено настоящим git
+const nfc = (s: string) => (process.platform === "darwin" ? s.normalize("NFC") : s);
+export function excludeLine(rel: string): string {
+  const s = nfc(rel).replace(/[\\[*?]/g, "\\$&").replace(/^[#!]/, "\\$&").replace(/ +$/, (sp) => sp.replace(/ /g, "\\ "));
+  return `/${s}`;
+}
+// Путь проекта по строке блока (без «/» в начале и в конце): экранирование снято
+export const lineRel = (line: string) => line.replace(/^\//, "").replace(/\/$/, "").replace(/\\(.)/g, "$1");
+// Точная строка этого пути (с экранированием и без — строки прежних версий)
+export const exactLine = (lines: string[], rel: string) => lines.some((l) => !l.endsWith("/") && nfc(lineRel(l)) === nfc(rel));
+
+// Покрывает ли строка блока exclude (точная строка файла или строка каталога — прежних версий) путь проекта rel
+export const coveredBy = (lines: string[], rel: string) => exactLine(lines, rel) || lines.some((l) => l.endsWith("/") && `/${rel}`.startsWith(l));
 
 // Есть ли за строкой файл: точная строка — файл (или что-то) на месте, строка каталога — в каталоге есть файлы.
 // Строку без файла может снять любая машина — скрывать нечего (облако может принести exclude раньше файлов: тогда
 // машина-хозяин вернёт строку своим следующим sync)
 export function lineAlive(dir: string, line: string): boolean {
-  const rel = line.replace(/^\//, "").replace(/\/$/, "");
+  const rel = lineRel(line);
   if (!rel || rel.split("/").includes("..")) return true;
   const p = join(dir, rel);
   if (!line.endsWith("/")) return existsSync(p);
