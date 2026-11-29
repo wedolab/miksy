@@ -44,6 +44,7 @@ import { backupsRefusal, checkLocalAccess, ensurePrivateLocal, noPermsText, tole
 import { freshNoModes, noModesText, resetModes } from "./modes";
 import { acquireLock, holderText, otherWriter, releaseLock } from "./runlock";
 import { awayDirs, dirChange, dirNote, missingText, moveText, noteAgentDir, shownPath } from "./agentdirs";
+import { updateNotice } from "./updatecheck";
 
 // Ссылка (в том числе битая)
 const isLinkPath = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
@@ -1082,6 +1083,12 @@ export function runCommand(cmd: string, rest: string[], io: { ask?: Ask | null; 
     if (why) {
       console.log(`\n${why}: в проекты с git ${cmd === "doctor" ? "проверка не заглядывала" : "ничего не записано и ничего не убрано"} — повторите команду.`);
       code = worstCode(code, 1);
+    }
+    // Новая версия miksy (круг 12o, src/updatecheck.ts) — последней строкой sync (кроме плана и песочницы), doctor и
+    // setup: её видят и человек, и агент, который запускал команду. Код возврата не меняет
+    if (top && (cmd === "doctor" || cmd === "setup" || (cmd === "sync" && !("dry-run" in flags) && !("out" in flags)))) {
+      const n = updateNotice();
+      if (n) console.log(`\n${n}`);
     }
     return code;
   }
