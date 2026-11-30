@@ -56,10 +56,6 @@ export const opencode: Adapter = {
   ],
   homeSkillsDir: ".config/opencode/skills",
   collections: [".opencode/skills"],
-  // Пропускает skills, уже доставленные этим sync в .claude/skills или .agents/skills (render ниже)
-  deliverLast: true,
-  // opencode сам читает skills проекта из каталогов Claude и Codex
-  sharedSkills: [".claude/skills", ".agents/skills"],
   teamScan: { roots: [".opencode"], priority: { ".opencode/skills": 2, ".opencode/skill": 3 }, commands: "\\.opencode\\/commands?" },
   ownFile: (path, text) => /(^|\/)opencode\.json$/.test(slash(path)) && miksyOpencodeJson(text),
   restore: {
@@ -68,8 +64,12 @@ export const opencode: Adapter = {
     notRestored: [".config/opencode/node_modules"],
   },
   // Проверено вживую (2026-10-10): проектные skills читает из .agents, .claude (Claude-совместимость),
-  // .opencode/skills и .opencode/skill; .codex/.gemini — нет. Дедупликация с .claude/skills — открытый вопрос.
+  // .opencode/skills и .opencode/skill; .codex/.gemini — нет. Skill, который он уже видит в .claude/skills или
+  // .agents/skills (положил другой агент), к себе не копируется — общее правило (src/placement.ts; круг 12r)
   skillDirs: [".agents/skills", ".claude/skills", ".opencode/skills", ".opencode/skill"],
+  // Круг 12r (вживую, 2.1.4 Mac, /api/skill сервиса): во всех каталогах — и глубже, id skill — имя папки, name любой
+  skillsDeep: [".agents/skills", ".claude/skills", ".opencode/skills", ".opencode/skill"],
+  skillNames: "any",
   homeConfig: [".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", ".config/opencode/AGENTS.md", ".config/opencode/skills"],
   nativeMcp,
   // Проверено вживую (2.0.32, фаза 2в): opencode.json и каталоги skills всех родительских каталогов
@@ -107,10 +107,9 @@ export const opencode: Adapter = {
           warnings.push(`инструкции opencode: ${path} подключает файлы через instructions — они загрузятся ПОВЕРХ нового AGENTS.md; после проверки убрать (миграция без удаления)`);
     }
 
-    // Skills: ~/.config/opencode/skills/<name>/ или <проект>/.opencode/skills/<name>/
-    // (дедупликация с .claude/skills, который opencode подхватывает сам, — открытый вопрос)
+    // Skills: ~/.config/opencode/skills/<name>/ или <проект>/.opencode/skills/<name>/ (skills, которые opencode уже видит
+    // в .claude/skills или .agents/skills проекта, ядро сюда не передаёт: src/placement.ts)
     for (const { item } of cfg.skills) {
-      if (!isGlobal && ctx?.deliveredSkills?.includes(item.name)) continue;
       for (const f of skillFiles(item, warnings)) {
         files.push({
           base: isGlobal ? "home" : "project",

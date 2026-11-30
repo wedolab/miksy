@@ -54,6 +54,13 @@ export const COMMANDS: Record<string, Spec> = {
   // secret <ИМЯ> — значение в трубу; --show — человеку в терминал
   secret: { valued: ["line", "env"], bool: ["show"], positional: [1, 1], tail: true },
   target: { bool: ["remove", "dry-run"], positional: [0, 1] },
+  // skill off|on <имя> [<путь>] — отключить skill в проекте и включить снова (круг 12r)
+  skill: {
+    bool: ["dry-run"], positional: [2, 3],
+    check: (f, p) => {
+      if (p[0] !== "off" && p[0] !== "on") throw new UsageError("использование: miksy skill off <имя> [<путь проекта>]  |  miksy skill on <имя> [<путь проекта>]");
+    },
+  },
   // root — список корней; root add [<путь>] [--tree <раздел>]; root remove <путь>
   root: {
     valued: ["tree"], bool: ["dry-run", "forget", "yes"], positional: [0, 2],

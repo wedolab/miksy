@@ -14,7 +14,7 @@ import { fold, pathKey, quoteArg, slash, realPath } from "./paths";
 import { homePath, shownPath } from "./agentdirs";
 import { foreignMcp, foreignSkills } from "./foreign";
 import { connectHint, detectAgents } from "./agentid";
-import { agentsFor, allProjects, allTargets, branchNotes, clashNotes, formerGroups, globalTarget, groupRulesDelivered, ledgerSkills, listGroups, literalFindings, loadManifestMoved, movesText, nestedNotes, outsideRoots, READERS, stranded, renderFor, rootedTargets, rootedText, isMainRoot, rootNotes, type TargetSpec, targetId, targetKey, unavailable, unprotectedSecrets, unsyncedGroups, workspaceRepoNote } from "./registry";
+import { agentsFor, allProjects, allTargets, branchNotes, clashNotes, formerGroups, globalTarget, groupRulesDelivered, listGroups, literalFindings, loadManifestMoved, movesText, nestedNotes, outsideRoots, READERS, stranded, renderFor, rootedTargets, rootedText, isMainRoot, rootNotes, type TargetSpec, targetId, targetKey, unavailable, unprotectedSecrets, unsyncedGroups, workspaceRepoNote } from "./registry";
 import type { Machine } from "./types";
 import { checkLocalAccess, checkSecretFiles, localAccessText, noPermsText, secretsDir } from "./secretfiles";
 import { plainDirs } from "./target";
@@ -23,7 +23,8 @@ import { stableBun } from "./launch";
 import { SKILL_SECRET_COPY_ADVICE } from "./skillfiles";
 import { BUILTIN_SKILL, type BuiltinCopy, builtinCopies, builtinCopyText, builtinLayer } from "./builtin";
 import { selectGlobal } from "./resolve";
-import { ADAPTERS, agentTitle, deliveredSkillNames, deliveryOrder } from "./registry";
+import { ADAPTERS, agentTitle, placementFor } from "./registry";
+import type { Placement } from "./placement";
 import { count, files } from "./plural";
 import { agentNote, decisionTitle, dialogAgentId, dialogTitle, approvalsSource, inheritedExec, type PendingTrust, pendingText, trustMark, trustPlan, trustState } from "./trust";
 import { shimNotes } from "./shim";
@@ -101,7 +102,9 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const declined: PendingTrust[] = []; // пользователь отказал в доверии (miksy trust)
   const literals: Finding[] = []; // значение секрета в настройке, записанной не miksy (конфликт)
   const emptySecrets: Finding[] = []; // секрет, который использует сервер, пустой
-  const delivered = new Map<string, string[]>();
+  // План размещения skills проекта — как у sync (src/placement.ts), один на цель
+  const placements = new Map<string, Placement>();
+  const live = adapters.filter((a) => !machine.agentDirs?.[a.id]?.missing);
   // Серверы, которые на этой машине не запустятся (круг 11c, справочно): имя → причина → агенты
   const idle = new Map<string, Map<string, Set<string>>>();
   const offSet = new Set(machine.mcpOff);
@@ -109,7 +112,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
 
   // Папка настроек агента не найдена (src/agentdirs.ts; круг 12m): sync его пропускает — и проверка тоже
   const dirProblems: Finding[] = (machine.dirProblems ?? []).map((detail) => ({ agent: "—", target: "", detail }));
-  for (const adapter of deliveryOrder(adapters)) {
+  for (const adapter of adapters) {
     if (machine.agentDirs?.[adapter.id]?.missing) continue;
     for (const t of targets) {
       const id = targetId(adapter, t.target);
@@ -118,12 +121,11 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
       let rendered: ReturnType<typeof renderFor>;
       let actions: Action[];
       try {
-        const others = t.target.scope === "project" ? ledgerSkills(manifest, t.target.dir, new Set(adapters.map((a) => a.id))) : [];
-        rendered = renderFor(adapter, t, machine, secrets, prev, [...(delivered.get(targetKey(t)) ?? []), ...others], rulesDelivered(adapter));
+        if (!placements.has(targetKey(t))) placements.set(targetKey(t), placementFor(live, t, machine, secrets, manifest));
+        rendered = renderFor(adapter, t, machine, secrets, prev, placements.get(targetKey(t)), rulesDelivered(adapter));
         // Для доверия — с отметкой «доверие ставил miksy» после clean (как у sync)
         const before = trustState(manifest, id) ?? emptyState();
         actions = plan(rendered.result, t.target, machine, before, false, adapter.id, otherOwners(manifest, id), trustMark(manifest, id));
-        delivered.set(targetKey(t), [...(delivered.get(targetKey(t)) ?? []), ...deliveredSkillNames(rendered.result, actions, t.target)]);
         for (const detail of trustPlan(rendered.result, t.target, machine, before, actions, adapter.id, undefined, undefined, trustMark(manifest, id)).missing) trust.push({ ...where, detail });
         const p = rendered.result.trustPending;
         if (p) (p.declined ? declined : pendingTrust).push(p);

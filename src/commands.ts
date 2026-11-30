@@ -24,7 +24,7 @@ import { finishUpdate, update } from "./update";
 import { runRestore } from "./restore";
 import { engineVersion, newerLedger, versionNote } from "./version";
 import { emptyState, joinStates, type ForgottenMark, type Manifest, otherOwners, saveManifest, splitState, strandedPaths, type TargetState, writeAtomic } from "./manifest";
-import { ADAPTERS, agentTitle, agentsFor, allProjects, allTargets, branchNote, branchNotes, clashNotes, formerGroups, stranded, formerTarget, globalTarget, type Group, groupRulesDelivered, agentDirs, enclosingTarget, layersOf, ledgerSkills, listGroups, markedKind, literalHints, outsideRoots, projectTarget, launcherFor, loadManifestMoved, movesText, READERS, renderFor, rootedTargets, rootedText, rootNotes, saveMoves, type TargetSpec, targetId, targetKey, titleOf, unprotectedSecrets, unsyncedGroups, vanishedTarget, workspaceRepoNote } from "./registry";
+import { ADAPTERS, agentTitle, agentsFor, allProjects, allTargets, branchNote, branchNotes, clashNotes, formerGroups, stranded, formerTarget, globalTarget, type Group, groupRulesDelivered, agentDirs, enclosingTarget, layersOf, listGroups, markedKind, literalHints, outsideRoots, projectTarget, launcherFor, loadManifestMoved, movesText, READERS, renderFor, rootedTargets, rootedText, rootNotes, saveMoves, type TargetSpec, targetId, targetKey, titleOf, unprotectedSecrets, unsyncedGroups, vanishedTarget, workspaceRepoNote } from "./registry";
 import { rulesExample } from "./agents";
 import { merge, selectGlobal } from "./resolve";
 import { builtinCopies, builtinCopyText, builtinHash } from "./builtin";
@@ -36,10 +36,12 @@ import { agentId, detectAgents } from "./agentid";
 import { files, plural } from "./plural";
 import { prepareSandbox, syncOut } from "./sync";
 import { applyMark, layerPath, markPlan, plainDirs, plainText, targetDir } from "./target";
-import { type AgentId, formatTeamSkills, scanTeamSkills } from "./teamskills";
+import { type AgentId, formatTeamSkills, scanTeamSkills, type TeamSkill } from "./teamskills";
+import { skillSwitch } from "./skilloff";
 import type { Adapter } from "./adapter";
 import type { Machine, McpServer, Resolved } from "./types";
-import { deliveredSkillNames, deliveryOrder } from "./registry";
+import { placementFor } from "./registry";
+import type { Placement } from "./placement";
 import { backupsRefusal, checkLocalAccess, ensurePrivateLocal, noPermsText, tolerateOpenLocal, linkedDir, localAccessText, neededSecrets, pruneSecretFiles, secretFileState, secretsDir, secretWritable, writeSecretFiles } from "./secretfiles";
 import { freshNoModes, noModesText, resetModes } from "./modes";
 import { acquireLock, holderText, otherWriter, releaseLock } from "./runlock";
@@ -109,6 +111,11 @@ export const USAGE = `miksy — раскладывает ваши правила
                                miksy root remove <путь> — убрать (--forget — как у clean);
                                miksy root — список
   miksy skills <путь> | --all  skills из репо проекта (от команды) и кто из агентов их видит
+  miksy skill off <имя> [<путь>]
+                               не давать skill агентам в этом проекте (без пути — текущий):
+                               строка exclude в слое проекта (нет слоя — создаст). Затем спросит,
+                               применить ли сейчас (sync проекта). miksy skill on <имя> [<путь>] —
+                               вернуть. --dry-run — только показать
   miksy secret <ИМЯ> -- <команда> [аргументы…]
                                для skills: miksy запускает команду и отдаёт ей значение секрета
                                из local/secrets.env в stdin, без перевода строки (работает в
@@ -222,7 +229,8 @@ function tally(list: Action[]): number {
   return list.filter((a) => a.kind === "conflict" && !a.failure).length;
 }
 let writtenMerges: { state: TargetState; actions: Action[]; agent: string }[] = [];
-let deliveredSkills = new Map<string, string[]>();
+// План размещения skills проекта на этот запуск (src/placement.ts): цель → какие копии агентам не нужны
+let placements = new Map<string, Placement>();
 // Похожие skills у команды (круг 12q, src/skillhints.ts): «проект|skill слоя» → командные кандидаты, по всем агентам запуска
 let hintPairs = new Map<string, HintPair>();
 // Доверие ждёт решения пользователя (исполняемые настройки агента): разбор в конце sync
@@ -265,7 +273,7 @@ function resetRun() {
   secretsDirRefusal = undefined;
   runFailed = { skipped: 0, partial: 0, files: 0, trust: 0 };
   writtenMerges = [];
-  deliveredSkills = new Map();
+  placements = new Map();
   hintPairs = new Map();
   pendingTrust = new Map();
   runGroups = [];
@@ -299,9 +307,13 @@ function markGroup(state: TargetState, cmd: "sync" | "clean", t: TargetSpec) {
 }
 const groupChanged = (st: TargetState, cmd: "sync" | "clean", t: TargetSpec) => cmd === "sync" && !!st.group !== isGroup(cmd, t);
 
-// Skills, которые в цели уже доставили другие агенты: этого запуска — по его результатам, остальные — по учёту
-const skillsDelivered = (t: TargetSpec, manifest: Manifest) =>
-  [...(deliveredSkills.get(targetKey(t)) ?? []), ...(t.target.scope === "project" ? ledgerSkills(manifest, t.target.dir, runAgents) : [])];
+// План размещения skills цели — один на запуск, по всем агентам запуска, до записи первого из них (порядок агентов не
+// важен)
+function placementOf(t: TargetSpec, machine: Machine, secrets: Record<string, string>, manifest: Manifest): Placement {
+  const k = targetKey(t);
+  if (!placements.has(k)) placements.set(k, placementFor([...runAgents].flatMap((id) => (ADAPTERS[id] ? [ADAPTERS[id]] : [])), t, machine, secrets, manifest));
+  return placements.get(k)!;
+}
 
 // Файлы local/secrets, созданные miksy (Manifest.secretFiles): только их prune может удалить
 // (created — реально созданные этим запуском; существовавший файл пользователя не захватывается)
@@ -465,11 +477,13 @@ function runTarget(
   const makePlan = (p: TargetState) => plan(result, t.target, machine, p, "force" in flags, adapter.id, owners, mark, adopt, made);
   let actions: ReturnType<typeof plan>;
   let secrets: Record<string, string> = {};
+  let skillsSeen: Record<string, string> | undefined;
   try {
     if (cmd === "sync") {
       secrets = loadSecrets();
-      const r = renderFor(adapter, t, machine, secrets, prev, skillsDelivered(t, manifest), groupRules(adapter, manifest));
+      const r = renderFor(adapter, t, machine, secrets, prev, placementOf(t, machine, secrets, manifest), groupRules(adapter, manifest));
       result = r.result;
+      skillsSeen = r.skillsSeen;
       const exposed = unprotectedSecrets(result, t.target, secrets);
       if (exposed) result.warnings.push(exposed);
       result.warnings.push(...groupWarnings(adapter, t, manifest, machine));
@@ -533,7 +547,6 @@ function runTarget(
   }
 
   if (!actions.length && !secretPlan.length) {
-    deliveredSkills.set(targetKey(t), [...(deliveredSkills.get(targetKey(t)) ?? []), ...deliveredSkillNames(result, actions, t.target)]);
     // При --all цель без изменений печатается, только если есть предупреждения — чтобы было видно, чьи они
     if (!quiet || result.warnings.length) console.log(`${t.title}: изменений нет`);
     for (const w of result.warnings) console.log("  предупреждение: " + w);
@@ -574,6 +587,14 @@ function runTarget(
       if (folder && st.folder !== folder) { st.folder = folder; dirty = true; }
     }
     dirty = unmark() || dirty;
+    // Что агент видит вместо своей копии skill — и без изменений файлов (src/placement.ts; круг 12r)
+    if (cmd === "sync" && !("dry-run" in flags) && JSON.stringify(st?.skillsSeen ?? {}) !== JSON.stringify(skillsSeen ?? {})) {
+      const target = st ?? (manifest.targets[id] = emptyState());
+      if (skillsSeen && Object.keys(skillsSeen).length) target.skillsSeen = skillsSeen;
+      else delete target.skillsSeen;
+      if (!hasRecords(target) && !target.skillsSeen) delete manifest.targets[id];
+      dirty = true;
+    }
     // Серверы в own-файлах — и без изменений (учёт 0.2.0 их не знал)
     const ownMcp = st && cmd === "sync" ? ownMcpOf(adapter, t.target, machine, st, st) : st?.ownMcp;
     if (st && !("dry-run" in flags) && JSON.stringify(st.ownMcp ?? {}) !== JSON.stringify(ownMcp ?? {})) {
@@ -604,7 +625,6 @@ function runTarget(
   if (visible.length || secretPlan.length || !quiet || result.warnings.length) for (const n of result.notes ?? []) console.log("  справка: " + n);
   if ("dry-run" in flags) {
     for (const n of wanted) secretsDone.add(n);
-    deliveredSkills.set(targetKey(t), [...(deliveredSkills.get(targetKey(t)) ?? []), ...deliveredSkillNames(result, actions, t.target)]);
     return tally(actions);
   }
   // Файлы секретов — до конфигов агента: opencode с {file:} на ещё не созданный файл не стартует
@@ -627,7 +647,6 @@ function runTarget(
     done = applyPlanned(makePlan, prev, actions, (again) =>
       console.log("  файл изменился во время sync — план пересчитан:\n" + again.map(describe).join("\n")), made);
     state = done.state;
-    deliveredSkills.set(targetKey(t), [...(deliveredSkills.get(targetKey(t)) ?? []), ...deliveredSkillNames(result, done.actions, t.target)]);
     writtenMerges.push({ ...done, agent: adapter.id });
     conflicts = done.actions.filter((a) => a.kind === "conflict").length;
   } catch (e) {
@@ -647,6 +666,9 @@ function runTarget(
   else delete state.secrets;
   setServers(state, conflicts || failed ? unionServers(prev.servers, servers) : servers);
   markGroup(state, cmd, t);
+  // Что агент видит вместо своей копии skill (src/placement.ts) — для справки следующего sync; после clean не нужно
+  if (cmd === "sync" && skillsSeen && Object.keys(skillsSeen).length) state.skillsSeen = skillsSeen;
+  else if (cmd === "clean" || (cmd === "sync" && !failed)) delete state.skillsSeen;
   // Частичная запись: отпечатки — прежние (что записалось до ошибки, следующий sync примет по совпадению с новым)
   withMergeValues(state, failed ? undefined : result.mergeValues, prev);
   setOwnMcp(state, cmd === "sync" ? ownMcpOf(adapter, t.target, machine, state, prev)
@@ -670,7 +692,7 @@ function runTarget(
     }
   }
   state = withFar(state);
-  if (hasRecords(state) || (cmd === "sync" && conflicts) || (cmd === "clean" && conflicts && state.group))
+  if (hasRecords(state) || (cmd === "sync" && (conflicts || state.skillsSeen)) || (cmd === "clean" && conflicts && state.group))
     manifest.targets[id] = state;
   else delete manifest.targets[id];
   if (cmd === "clean" && forget === undefined && remembersTrust(adapter) && t.target.scope === "project" && trustedByMiksy(whole, mark))
@@ -917,7 +939,8 @@ function removeEmptyDirs(dir: string): boolean {
 function applyTrust(adapter: Adapter, machine: Machine, t: TargetSpec, manifest: Manifest, answer: "yes" | "no"): number {
   const id = targetId(adapter, t.target);
   const prev = trustState(manifest, id) ?? emptyState();
-  const r = renderFor(adapter, t, machine, loadSecrets(), prev, deliveredSkills.get(targetKey(t)));
+  const secrets = loadSecrets();
+  const r = renderFor(adapter, t, machine, secrets, prev, placementOf(t, machine, secrets, manifest));
   // Запрет доверия (trust: false) мешает «да» — сказать, где он, и что решение подействует после его снятия: и когда
   // доверия нет, и когда план снимает поставленное раньше (выпуск 0.2.1, A3; проверка 7a, A №4)
   const agent = adapter.id as TrustAgent;
@@ -1068,7 +1091,7 @@ function writes(cmd: string, flags: Record<string, string>, positional: string[]
   if (cmd === "update") return !("check" in flags);
   if (cmd === "root") return positional.length > 0;
   if (cmd === "mcp" || cmd === "agent") return positional.length === 2;
-  return ["clean", "trust", "target", "adopt", "restore", "setup", "downgrade"].includes(cmd);
+  return ["clean", "trust", "target", "skill", "adopt", "restore", "setup", "downgrade"].includes(cmd);
 }
 // Глубина вложенных runCommand: замок берёт только верхняя команда (мастер → sync, agent add → sync — тот же запуск)
 let depth = 0;
@@ -1486,7 +1509,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
         for (const l of access.warnings) warn(l);
       }
       const printedFormer = new Set<string>();
-      for (const adapter of deliveryOrder(adapters)) {
+      for (const adapter of adapters) {
         if (adapters.length > 1) console.log(`\n=== ${adapter.id}`);
         // Папка настроек агента (круг 12m): её нет — агент пропущен (ошибка, код 1); сменилась — строка о переезде
         if (cmd === "sync" && agentDirStop(adapter, machine, manifest, flags)) continue;
@@ -1798,6 +1821,39 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       // пометки — проект: sync --all снова запишет туда настройки
       if (cmd2 === "clean" && exists && allProjects(machine).some((x) => samePath(x.abs, abs)))
         console.log(`\nВнимание: ${rel} и без пометки — проект: в нём работал агент (его реестр проектов), sync --all снова запишет туда настройки.`);
+      break;
+    }
+
+    case "skill": {
+      // Отключить skill в проекте и включить снова (круг 12r, src/skilloff.ts): строка exclude в слое проекта
+      const machine = loadMachine();
+      const [verb, name, path] = positional;
+      const { p } = syncProject(path, machine, false);
+      const t = projectTarget(p.abs, p.rel, machine, p.nested);
+      let team: TeamSkill[] = [];
+      try { team = scanTeamSkills(p.abs, READERS).skills; } catch { /* git не ответил — только skills слоёв */ }
+      const s = skillSwitch(name, verb === "off", p.rel, t.cfg, layersOf(p.rel, machine), team, agentTitle);
+      if (s.error) throw new Error(s.error);
+      for (const l of s.lines) console.log(l);
+      if (s.after === s.before) break;
+      if ("dry-run" in flags) {
+        console.log("\n--dry-run: ничего не записано.");
+        break;
+      }
+      applyMark(s);
+      console.log("✓ записано");
+      const shown = `miksy sync ${quoteArg(p.abs)}`;
+      if (!ask) {
+        console.log(`Дальше: ${shown} — ${verb === "off" ? "убрать skill у агентов проекта" : "вернуть skill агентам проекта"}`);
+        break;
+      }
+      if (!ask.yes(`Применить сейчас (${shown})?`, true)) {
+        console.log(`Позже: ${shown}`);
+        break;
+      }
+      console.log("");
+      resetRun();
+      code = command("sync", {}, [p.abs]);
       break;
     }
 

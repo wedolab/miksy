@@ -266,7 +266,7 @@ describe("12q п. 5: похожие skills у команды", () => {
     expect(newHints(f.config, [p], true)).toHaveLength(1);
     expect(newHints(f.config, [p], true)).toHaveLength(0);
     expect(newHints(f.config, [{ ...p, team: ["a", "b"] }], true)).toHaveLength(1);
-    expect(hintText([p])).toContain("exclude: [skill.<имя>]");
+    expect(hintText([p])).toContain("miksy skill off <имя> <путь проекта>");
   });
 
   test("sync: skill слоя похож на командный, который видит агент — строка в конце; повтор — без неё", () => {

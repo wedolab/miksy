@@ -30,9 +30,10 @@ export const PAST: readonly string[] = [
   "fdfd93b46cbb1292ff58bca2accc7f8f6fba0b2b9ab6ae7e5b37f43c8f495c89", // 0.7.0
   "423da4d730eaaa6aa95cefcc6fc0b34e8639c2abfa062ab3f15f821a28f699f5", // 0.8.0–0.10.0
   "a07f12b47d7a4e9f15c2cb11abe2609700f558ca1773d9e005b96b82de15aa6a", // 0.11.0
+  "2b108d641ac7920c3c04656368d9af102e30b5882b723f99459e5bab60caf880", // после 0.11.0: похожие skills (47d9404)
 ];
 // Хеш нынешнего builtin/skills/miksy — сторож: test/builtin11j.test.ts сверяет его с каталогом
-export const CURRENT = "2b108d641ac7920c3c04656368d9af102e30b5882b723f99459e5bab60caf880";
+export const CURRENT = "2b40b686b230a0e95c89fa047a576a276b2e83f0e52525f0943357975060b6ca";
 
 // Хеш skill для сравнения копий: все файлы (без служебных .DS_Store и т. п.), путь и содержимое; CRLF → LF, без BOM —
 // копия, прошедшая через git с autocrlf или Блокнот, та же

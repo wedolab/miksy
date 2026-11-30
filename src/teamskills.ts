@@ -12,13 +12,24 @@ import { ADAPTERS } from "./agents";
 
 export type AgentId = string;
 
-// Где агент сам находит skills проекта (<каталог>/<имя>/SKILL.md) — читатели: id агента → каталоги. Боевые — skillDirs
-// адаптеров (src/registry.ts: READERS); тесты разбора передают свои
+// Где агент сам находит skills проекта (<каталог>/<имя>/SKILL.md) — читатели: id агента → каталоги или правила поиска.
+// Боевые — skillDirs, skillsDeep и skillNames адаптеров (src/registry.ts: READERS); тесты разбора передают свои. Список
+// каталогов — первый уровень и только допустимое name (как до круга 12r)
+export type SkillReader = string[] | { dirs: string[]; deep?: string[]; anyName?: boolean };
+export type Readers = Record<AgentId, SkillReader>;
+export const readerDirs = (r: SkillReader): string[] => (Array.isArray(r) ? r : r.dirs);
+// Находит ли агент skill в каталоге dir (путь skill от проекта) по его месту: <каталог>/<имя> или, где ищет вглубь, ниже
+export function readerSees(r: SkillReader, dir: string): boolean {
+  const parent = dir.slice(0, dir.lastIndexOf("/"));
+  if (readerDirs(r).includes(parent)) return true;
+  return !Array.isArray(r) && !!r.deep?.some((d) => dir.startsWith(d + "/"));
+}
+const anyName = (r: SkillReader) => !Array.isArray(r) && !!r.anyName;
 
 export interface SkillCopy {
   path: string; // каталог skill относительно проекта
   location: string; // каталог расположения или название нестандартного места
-  seenBy: AgentId[]; // какие агенты находят skill по этому пути
+  seenBy: AgentId[]; // какие агенты находят skill по этому пути (и принимают его name)
   symlink: boolean;
   hash: string; // SKILL.md без учёта переводов строк
   name?: string;
@@ -67,9 +78,9 @@ function frontmatter(text: string): Record<string, unknown> | null {
 }
 
 // Кто из агентов находит skill в этом каталоге и как назвать расположение
-function classify(dir: string, readers: Record<AgentId, string[]>) {
+function classify(dir: string, readers: Readers) {
   const parent = dir.slice(0, dir.lastIndexOf("/"));
-  const seenBy = Object.keys(readers).filter((a) => readers[a].includes(parent));
+  const seenBy = Object.keys(readers).filter((a) => readerSees(readers[a], dir));
   if (seenBy.length) return { id: parent, seenBy, standard: true };
   return { id: nonstandard().find((l) => l.rx.test(dir))?.id ?? parent, seenBy, standard: false };
 }
@@ -117,12 +128,12 @@ function worktreeChanges(dir: string): Set<string> {
 }
 
 // Один разбор на проект за команду CLI (gitMemo): его спрашивает каждый агент
-export const scanTeamSkills = (dir: string, readers: Record<AgentId, string[]>) =>
+export const scanTeamSkills = (dir: string, readers: Readers) =>
   gitMemo(`scan|${dir}|${JSON.stringify(readers)}`, () => scan(dir, readers));
 
 function scan(
   dir: string,
-  readers: Record<AgentId, string[]>,
+  readers: Readers,
 ): { skills: TeamSkill[]; commands: TeamCommand[]; git: boolean } {
   if (!existsSync(join(dir, ".git"))) return { skills: [], commands: [], git: false };
   const files = trackedFiles(dir);
@@ -195,11 +206,22 @@ function scan(
     if (!loc.standard) issues.push(`нестандартный путь (${loc.id}) — ни один агент не находит skill здесь`);
     if (asFile) issues.push("симлинк выгружен файлом с путём (нет поддержки симлинков) — на этой машине агенты skill не видят");
     else if (symlink && !broken) warnings.push("через симлинк — на машине без поддержки симлинков (Windows без Developer Mode) не сработает");
+    let seenBy = loc.seenBy;
     if (text && !fm) issues.push("нет frontmatter (--- name/description ---)");
     else if (text) {
       if (!name) issues.push("нет name");
       else if (name !== dirName) warnings.push(`name «${name}» не совпадает с каталогом «${dirName}»`);
-      if (name && !NAME_RX.test(name)) issues.push(`недопустимое имя «${name}» (a-z, 0-9, дефис, до 64)`);
+      // Недопустимое имя: агенты, которые находят skill по папке при любом name (адаптер: skillNames), его видят — для
+      // них это предупреждение; остальные не видят (круг 12r)
+      if (name && !NAME_RX.test(name)) {
+        const strict = seenBy.filter((a) => !anyName(readers[a]));
+        const text = `недопустимое имя «${name}» (a-z, 0-9, дефис, до 64)`;
+        if (strict.length && strict.length === seenBy.length) issues.push(text);
+        else if (strict.length) warnings.push(`${text} — не видят: ${strict.join(", ")}`);
+        else if (seenBy.length) warnings.push(`${text} — агенты находят skill по папке, другие инструменты могут его не принять`);
+        else issues.push(text);
+        seenBy = seenBy.filter((a) => anyName(readers[a]));
+      }
       if (!description) issues.push("нет description — агент не поймёт, когда skill нужен");
       else if (description.length > 1024) warnings.push(`description длиннее 1024 символов (${description.length})`);
     }
@@ -207,7 +229,7 @@ function scan(
     copies.push({
       path: skillDir,
       location: loc.id,
-      seenBy: loc.seenBy,
+      seenBy,
       symlink,
       hash: createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex").slice(0, 12),
       name,
@@ -232,7 +254,8 @@ function scan(
   };
   const skills = [...groups].map(([name, list]) => {
     const sorted = [...list].sort((a, b) => rank(a) - rank(b));
-    const valid = list.filter((c) => !c.issues.length);
+    // Копия без ошибок; недопустимое имя — уже в seenBy копии (по агентам)
+    const valid = list.filter((c) => !c.issues.some((x) => !x.startsWith("недопустимое имя")));
     return {
       name,
       source: sorted[0],
@@ -410,7 +433,7 @@ export function withTeamSkills(
   cfg: Resolved,
   projectDir: string,
   agent: string,
-  readers: Record<AgentId, string[]>,
+  readers: Readers,
 ): { cfg: Resolved; warnings: string[] } {
   const setting = cfg.importSkills;
   if (!setting || setting.item === false) return { cfg, warnings: [] };
@@ -425,7 +448,7 @@ export function withTeamSkills(
   const added: Resolved["skills"] = [];
   // Разные имена, одинаковые после приведения к a-z, 0-9, «-» (A_B и a-b): доставляется один — первый по пути в репо,
   // об остальных — предупреждение с обоими именами (круг 12h)
-  const eligible = wanted.filter((s) => !s.seenBy.includes(agent as AgentId) && !excluded.has(s.name) && !own.has(safeName(s.name)));
+  const eligible = wanted.filter((s) => !s.seenBy.includes(agent as AgentId) && !excluded.has(s.name) && !excluded.has(safeName(s.name)) && !own.has(safeName(s.name)));
   const taken = new Map<string, (typeof wanted)[number]>();
   for (const s of [...eligible].sort((x, y) => (x.source.path < y.source.path ? -1 : x.source.path > y.source.path ? 1 : 0)))
     if (!taken.has(safeName(s.name))) taken.set(safeName(s.name), s);
@@ -482,4 +505,24 @@ export function formatTeamSkills(rel: string, r: ReturnType<typeof scanTeamSkill
   if (r.commands.length) out.push(`  команды (.md, не skills): ${r.commands.map((c) => c.path).join(", ")}`);
   out.push("  (* — источник для импорта; ! — ошибка, ~ — предупреждение)");
   return out.join("\n");
+}
+
+// Копии импорта, которые агенту больше не нужны: он сам находит командный skill (круг 12r: кто что видит — по адаптерам).
+// prevFiles — файлы цели агента по учёту; skills — skills его рендера. Справка для sync, который их уберёт
+export function droppedImports(projectDir: string, agent: string, title: string, readers: Readers, prevFiles: string[], skills: string[]): string[] {
+  const out: string[] = [];
+  let team: TeamSkill[];
+  try { team = scanTeamSkills(projectDir, readers).skills; } catch { return out; }
+  const seen = new Map(team.filter((s) => s.seenBy.includes(agent)).map((s) => [safeName(s.name), s]));
+  if (!seen.size) return out;
+  const base = slash(projectDir).replace(/\/$/, "") + "/";
+  for (const p of prevFiles) {
+    const rel = slash(p);
+    if (!rel.toLowerCase().startsWith(base.toLowerCase())) continue;
+    const m = rel.slice(base.length).match(/^(.+)\/([^/]+)\/SKILL\.md$/);
+    if (!m || skills.includes(m[2]) || !existsSync(p)) continue;
+    const s = seen.get(m[2]);
+    if (s) out.push(`skill ${m[2]}: ${title} находит командный skill ${s.name} в ${s.source.path} сам — копию из ${m[1]}/${m[2]} убираю`);
+  }
+  return out;
 }

@@ -67,6 +67,10 @@ export const codex: Adapter = {
   },
   adoptGlobal: adoptCodexTable,
   skillDirs: [".agents/skills", ".codex/skills"],
+  // Круг 12r (вживую, 0.163 Mac и 0.164 Windows): в .agents/skills — и глубже (<группа>/<подгруппа>/<имя>), skill — по папке
+  // при любом name (и с пробелами). .codex/skills вглубь не проверялся — считается как .agents/skills (один разбор)
+  skillsDeep: [".agents/skills", ".codex/skills"],
+  skillNames: "any",
   homeConfig: [".codex/config.toml", ".codex/AGENTS.md", ".codex/AGENTS.override.md", ".agents/skills"],
   // node_repl заводит само приложение Codex (computer use), это не пользовательский сервер
   internalMcp: ["node_repl"],

@@ -57,6 +57,9 @@ export const antigravity: Adapter = {
   // Проверено вживую (2026-10-10): Antigravity ищет проектные skills в .agents/skills/
   // .gemini/skills в коде и исполняемом файле не поддерживается
   skillDirs: [".agents/skills"],
+  // Круг 12r (вживую, agy 1.5.20 Mac, ACP: список команд новой сессии, без входа): только первый уровень, skill — по
+  // папке при любом name (и с пробелами); .claude, .codex, .opencode, .gemini не читает
+  skillNames: "any",
   homeConfig: [".gemini/GEMINI.md", ".gemini/config", ".gemini/antigravity-ide/mcp_config.json", ".gemini/antigravity-cli/mcp_config.json"],
   nativeMcp,
   httpSecrets: "bridge",

@@ -11,7 +11,8 @@ import { agentId } from "./agentid";
 import { clashText, dirsOf, locate, machineRoots, nestedText, outerRoot, type Root, rootExists, rootKey, rootText, treeAbove, treeClashes, treeJoin, treeOf } from "./roots";
 import { containsProjects, ENGINE, findProject, listProjects, type Project, serviceDir, loadLayer, loadMap, configRoot, rootMemoryKey, treeGroups, treeLayers, type WalkCut } from "./load";
 import { merge, selectGlobal, selectProject } from "./resolve";
-import { type AgentId, scanTeamSkills, withTeamSkills } from "./teamskills";
+import { type AgentId, droppedImports, type Readers, scanTeamSkills, withTeamSkills } from "./teamskills";
+import { applyPlacement, emptyPlacement, type Placement, type PlacementRun, planPlacement } from "./placement";
 import { loadManifest, type Manifest, saveManifest, sha, type TargetState } from "./manifest";
 import { applyMoves, findMoves, HOW, type Move } from "./relocate";
 import { moveDecisions, saveMovedDecisions } from "./trust";
@@ -27,7 +28,8 @@ import { count } from "./plural";
 import { wasDirs } from "./agentdirs";
 
 // Где каждый агент сам находит skills проекта (адаптер: skillDirs)
-export const READERS: Record<AgentId, string[]> = Object.fromEntries(Object.values(ADAPTERS).filter((a) => a.skillDirs).map((a) => [a.id, a.skillDirs!]));
+export const READERS: Readers = Object.fromEntries(Object.values(ADAPTERS).filter((a) => a.skillDirs)
+  .map((a) => [a.id, { dirs: a.skillDirs!, ...(a.skillsDeep && { deep: a.skillsDeep }), ...(a.skillNames === "any" && { anyName: true }) }]));
 
 
 // Агенты для команды: --agent, иначе список машины (local/machine.yaml), иначе все. Прежние имена
@@ -422,9 +424,9 @@ export function renderFor(
   machine: Machine,
   secrets: Record<string, string>,
   prev?: TargetState, // учёт цели: адаптер решает, чей файл, по нему
-  deliveredSkills?: string[],
+  placement?: Placement, // план размещения skills проекта: копии, которые агент уже видит в чужой, не пишутся
   groupRules?: (dir: string) => boolean, // группа выше доставила правила (не задано — считается, что да)
-): { result: RenderResult; cfg: Resolved; missing: string[]; skipped: SkippedMcp[] } {
+): { result: RenderResult; cfg: Resolved; missing: string[]; skipped: SkippedMcp[]; skillsSeen?: Record<string, string> } {
   // ${WORKSPACE} — основной (первый) корень у целей любого корня и в глобальных настройках: смысл
   // переменной не зависит от цели. Путь в другой корень — своей переменной в vars local/machine.yaml
   const launch = launcherFor(adapter, t.target, machine);
@@ -439,7 +441,12 @@ export function renderFor(
   const coverage = groupCoverage(adapter, t, groupRules);
   const layers = coverage?.lacking.length ? team.cfg.layers.filter((n) => !coverage.covered.includes(n)) : below?.layers;
   const cfg = below && inherits.rules ? { ...team.cfg, instructions: team.cfg.instructions.filter((i) => layers!.includes(i.layer)), layers: layers! } : team.cfg;
-  const result = adapter.render(cfg, t.target, machine, { ownedFiles, keep: skipped.map((s) => s.name), launch, skipped, deliveredSkills });
+  const result = adapter.render(cfg, t.target, machine, { ownedFiles, keep: skipped.map((s) => s.name), launch, skipped });
+  const skillsSeen = placement && t.target.scope === "project" ? applyPlacement(result, adapter.id, t.target.dir, placement, prev) : undefined;
+  // Копии импорта, которые агент больше не получает: командный skill он находит сам (справка вместе с их удалением)
+  if (placement && t.target.scope === "project" && prev && cfg.importSkills)
+    for (const n of droppedImports(t.target.dir, adapter.id, adapter.title, READERS, Object.keys(prev.files), cfg.skills.map((x) => x.item.name)))
+      if (!(result.notes ??= []).includes(n)) result.notes.push(n);
   const lackingRel = new Set(coverage?.lacking.map((g) => g.rel));
   for (const l of below?.leaked ?? [])
     if (inherits[l.kind === "instructions" ? "rules" : l.kind] && !(l.kind === "instructions" && lackingRel.has(l.group)))
@@ -494,7 +501,7 @@ export function renderFor(
   const names = new Set([...usedSecrets, ...Object.values(servers).flat()]);
   if (names.size) result.secrets = [...names].sort();
   if (Object.keys(servers).length) result.servers = servers;
-  return { result, cfg: team.cfg, missing, skipped };
+  return { result, cfg: team.cfg, missing, skipped, ...(skillsSeen && { skillsSeen }) };
 }
 
 // env у HTTP-сервера агент не передаёт никому (удалённому серверу переменные не нужны); мост берёт
@@ -547,46 +554,22 @@ export function argSecretWarnings(cfg: Resolved, agent: string): string[] {
     .map(({ item }) => `mcp ${item.name}: секрет передаётся аргументом — значение видно в списке процессов (ps) другим пользователям машины; лучше env`);
 }
 
-// Учитываем только полностью доставленные skills; конфликт одного файла оставляет opencode свою копию.
-// Каталоги skills проекта, которые какой-то агент читает сам (Adapter.sharedSkills): «<каталог>/<имя skill><tail>»
-function sharedSkillsRx(tail: string): RegExp | null {
-  const dirs = [...new Set(Object.values(ADAPTERS).flatMap((a) => a.sharedSkills ?? []))].map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return dirs.length ? new RegExp(`^(?:${dirs.join("|")})/([^/]+)${tail}`) : null;
-}
-export function deliveredSkillNames(result: RenderResult, actions: Action[], target: Target): string[] {
-  if (target.scope !== "project") return [];
-  const groups = new Map<string, string[]>();
-  const rx = sharedSkillsRx("/");
-  for (const f of result.files) {
-    const m = f.base === "project" && !!rx && f.path.match(rx);
-    if (m) groups.set(m[1], [...(groups.get(m[1]) ?? []), pathKey(join(target.dir, f.path))]);
+// План размещения skills проекта (src/placement.ts; круг 12r): рендер каждого агента запуска — какие копии skills он
+// положил бы и куда; решение — какие из них не нужны. Агент с ненайденной папкой настроек (sync его пропускает) и ошибка
+// рендера — без копий
+export function placementFor(adapters: Adapter[], t: TargetSpec, machine: Machine, secrets: Record<string, string>, manifest: Manifest): Placement {
+  if (t.target.scope !== "project") return emptyPlacement();
+  const runs: PlacementRun[] = [];
+  for (const adapter of adapters) {
+    if (machine.agentDirs?.[adapter.id]?.missing) continue;
+    const prev = manifest.targets[targetId(adapter, t.target)];
+    try {
+      const r = renderFor(adapter, t, machine, secrets, prev);
+      runs.push({ adapter, result: r.result, skills: r.cfg.skills.map((x) => x.item.name), prev });
+    } catch { /* ошибку цели скажет её sync */ }
   }
-  return [...groups].filter(([, paths]) => paths.some((p) => p.endsWith("/SKILL.md")) && !actions.some((a) => a.kind === "conflict" && paths.includes(pathKey(a.abs))))
-    .map(([name]) => name);
+  return planPlacement(t.target.dir, runs, manifest);
 }
-
-// Skills, которые в каталоге цели уже доставил другой агент (по учёту: SKILL.md в каталоге sharedSkills адаптеров
-// записан и не изменён) — агент с deliverLast их видит сам, своя копия была бы дублем. except —
-// агенты этого запуска: их доставку дают результаты запуска (deliveredSkillNames)
-export function ledgerSkills(manifest: Manifest, dir: string, except: Set<string>): string[] {
-  const out = new Set<string>();
-  const rx = sharedSkillsRx("/SKILL\\.md$");
-  if (!rx) return [];
-  for (const [id, st] of Object.entries(manifest.targets)) {
-    const split = id.indexOf("|");
-    const root = id.slice(split + 1);
-    if (except.has(id.slice(0, split)) || fold(root) !== fold(pathKey(dir))) continue;
-    for (const [p, hash] of Object.entries(st.files)) {
-      const m = fold(p).startsWith(fold(root) + "/") && p.slice(root.length + 1).match(rx);
-      if (!m) continue;
-      try { if (sha(readFileSync(p, "utf8")) === hash) out.add(m[1]); } catch {}
-    }
-  }
-  return [...out];
-}
-
-// Адаптер с deliverLast (opencode) использует результаты доставки остальных, независимо от порядка machine.agents.
-export const deliveryOrder = (adapters: Adapter[]) => [...adapters].sort((a, b) => Number(!!a.deliverLast) - Number(!!b.deliverLast));
 
 // Ни метки ссылки, ни значения секрета в MCP-файлах и скриптах рендера: адаптер, не умеющий
 // доставить секрет, должен пропустить сервер, а не записать значение

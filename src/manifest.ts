@@ -34,6 +34,9 @@ export interface TargetState {
   // Пишет sync; поля нет — учёт до 0.2.1 (решает хеш файла)
   ownMcp?: Record<string, string[]>;
   group?: true; // цель записана как цель-группа: после снятия пометки sync --all убирает её файлы
+  // Skills, своей копии которых у агента нет: он видит копию от miksy в общей папке (src/placement.ts; круг 12r) — skill →
+  // её каталог от проекта. Для справки следующего sync, если той копии не станет
+  skillsSeen?: Record<string, string>;
   // Доверие этой цели ставил miksy (Claude): остаётся, когда miksy снял доверие (команда добавила исполняемые
   // настройки и ждёт решения пользователя и т. п.), — ответы пользователя в окне Claude по-прежнему его (trust.ts:
   // dialogOwn); clean снимает. Записью учёта не считается
@@ -129,6 +132,7 @@ export function splitState(st: TargetState, dir: string): { near: TargetState; f
   if (st.everTrusted) near.everTrusted = true;
   if (st.dialog) near.dialog = st.dialog;
   if (st.folder) near.folder = st.folder;
+  if (st.skillsSeen) near.skillsSeen = { ...st.skillsSeen };
   if (st.made) near.made = far.made = true;
   return { near, far };
 }
@@ -305,6 +309,7 @@ function mergeStates(into: TargetState, from: TargetState): TargetState {
   if (from.everTrusted) into.everTrusted = true;
   if (from.dialog) into.dialog ??= from.dialog;
   if (from.folder) into.folder ??= from.folder;
+  if (from.skillsSeen) into.skillsSeen = { ...from.skillsSeen, ...into.skillsSeen };
   // Две записи одной цели: «с первой записи» — только если обе такие
   if (from.made && (into.made || !hasAny(into))) into.made = true;
   else delete into.made;

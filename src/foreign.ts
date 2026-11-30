@@ -7,7 +7,7 @@ import { type Manifest, sha, type TargetState } from "./manifest";
 import { readFileSync } from "node:fs";
 import { repoOf, trackedPaths } from "./git";
 import { coveredBy, miksyExcludeLines } from "./apply";
-import type { AgentId } from "./teamskills";
+import { type Readers, readerDirs, readerSees } from "./teamskills";
 import type { Machine, Resolved } from "./types";
 
 export interface ForeignMcp {
@@ -96,10 +96,10 @@ export function foreignMcp(adapter: Adapter, cfg: Resolved, target: Target, mach
 }
 
 // Skills в каталогах проекта, где их находят агенты: не в git и не записаны miksy
-export function foreignSkills(projectDir: string, readers: Record<AgentId, string[]>, manifest: Manifest): ForeignSkill[] {
+export function foreignSkills(projectDir: string, readers: Readers, manifest: Manifest): ForeignSkill[] {
   // loadManifest уже канонизировал весь учёт: не обходим файлы всех целей для каждого проекта.
   const owned = new Set(Object.values(manifest.targets).flatMap((s) => Object.keys(s.files)));
-  const dirs = [...new Set(Object.values(readers).flat())];
+  const dirs = [...new Set(Object.values(readers).flatMap(readerDirs))];
   // Каталог skill под строкой блока miksy в .git/info/exclude — skill записал miksy (учёт забыт — clean --forget,
   // диск вернулся: sync возьмёт его обратно), а не агент в обход слоёв: adopt не советуем
   const hidden = miksyExcludeLines(projectDir);
@@ -113,7 +113,7 @@ export function foreignSkills(projectDir: string, readers: Record<AgentId, strin
       if (owned.has(pathKey(skillMd))) continue;
       if (hidden.length && coveredBy(hidden, slash(relative(projectDir, skillMd)))) continue;
       if (teamOwned(skillMd)) continue;
-      const seenBy = Object.keys(readers).filter((a) => readers[a].includes(rel));
+      const seenBy = Object.keys(readers).filter((a) => readerSees(readers[a], `${rel}/${e.name}`));
       out.push({ kind: "skill", name: e.name, dir: slash(join(base, e.name)), seenBy });
     }
   }

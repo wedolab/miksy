@@ -76,7 +76,6 @@ export interface CurrentState {
 // launch — доставка секретов (обёртки, helper-ы, мост): без неё сервер с секретом — ошибка
 // skipped — пропущенные ядром серверы (со ссылками на секреты): для решения о keep
 export interface RenderContext {
-  deliveredSkills?: string[]; // уже доставленные этим sync в .claude/skills или .agents/skills проекта
   ownedFiles: string[];
   keep?: string[]; // пропущенные MCP: рендер own-конфига нужен даже без остальных серверов
   launch?: Launcher;
@@ -91,6 +90,12 @@ export interface Adapter {
   current?(target: Target, machine: Machine): CurrentState;
   // Каталоги проекта, где агент сам находит skills (<dir>/<имя>/SKILL.md); только проверенные вживую
   skillDirs?: string[];
+  // Как агент ищет в этих каталогах (круг 12r, проверено вживую): skillsDeep — каталоги из skillDirs, где он находит
+  // SKILL.md и глубже (<dir>/<группа>/<имя>/SKILL.md); skillNames "any" — находит skill по папке при любом name во
+  // frontmatter (без поля — только с допустимым name: a-z, 0-9, дефис, до 64). По ним считается, какие командные skills
+  // агент видит сам (src/teamskills.ts) и какую копию skill от miksy он уже видит (src/placement.ts)
+  skillsDeep?: string[];
+  skillNames?: "any";
   // MCP, которые агент заводит сам для своей работы (не пользовательские) — doctor их не показывает
   internalMcp?: string[];
   // Каталоги, где агент уже работал (кандидаты в проекты помимо git-репо)
@@ -146,14 +151,9 @@ export interface Adapter {
   // Skills проекта — в основном каталоге, а при командной коллекции в нём — в запасном (Codex: .agents/skills →
   // .codex/skills): файлы основного при переходе --force не удаляет
   skillsFallback?: { from: string; to: string };
-  // Пишется после остальных агентов: пропускает skills, уже доставленные ими в общие каталоги
-  deliverLast?: boolean;
   // Таблица MCP-серверов в общем TOML-конфиге агента (merge format: toml, key: [mcpTable]; Codex: mcp_servers). Нужна и
   // без рендера: clean и проверка записанного (verifyMerges) знают таблицу по агенту
   mcpTable?: string;
-  // Каталоги skills проекта (относительно цели), которые агент читает сам, кто бы их ни писал: skill, доставленный туда
-  // другим агентом, этот агент не копирует к себе (opencode — каталоги skills Claude и Codex)
-  sharedSkills?: string[];
   // Свой файл проекта узнаётся по содержимому без учёта (учёт забыт — clean --forget, диск вернулся)
   ownFile?(path: string, text: string): boolean;
   // Копия «до miksy» (miksy restore): что мастер когда-либо копировал (относительно ~) и что не возвращается

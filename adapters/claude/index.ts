@@ -55,6 +55,10 @@ export const claude: Adapter = {
     ],
   },
   skillDirs: [".claude/skills"],
+  // Круг 12r (вживую): только первый уровень (.claude/skills/<группа>/<имя> — не находит; 2.1.310, Mac), skill — по папке
+  // при любом name (2.1.319, Windows, круг 12q). .claude/skills подпапок проекта — при запуске из подпапки (вверх до
+  // корня репо, вживую) или когда Claude впервые читает файл подпапки (по документации; без входа не проверить)
+  skillNames: "any",
   nativeMcp,
 
   // Проверено вживую (2.1.310, фаза 2в): CLAUDE.md/CLAUDE.local.md/.claude/rules — из всех родительских

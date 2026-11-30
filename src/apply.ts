@@ -18,6 +18,7 @@ import { ensurePrivateLocal } from "./secretfiles";
 import { modesWork, modeSys, noModeAt, setMode } from "./modes";
 import { aliasesOf } from "./agentid";
 import { stubAdvice, type TeamLink, teamLinkOn } from "./teamlink";
+import { filesUnder, skillText } from "./placement";
 import { allMiksyLines, blocksOf, coveredBy, exactLine, excludeLine, type ExcludeBlock, lineAlive, lineRel, removeBlock, setBlock } from "./excludeblocks";
 import { ensureMachineId, machineId, machineUnknown, noteSkipped } from "./machineid";
 import { editToValue, JsoncError, parseJsonc, readJsoncText, sameValue } from "./jsonc";
@@ -208,12 +209,7 @@ export function miksyMade(path: string, opts: { rendered?: string; covered?: boo
 // Покрывает ли строка блока exclude путь проекта — src/excludeblocks.ts
 export { coveredBy };
 
-// Файлы под каталогом (относительные пути проекта); ссылки не раскрываются
-function filesUnder(dir: string, rel: string): string[] {
-  let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
-  return entries.flatMap((e) => e.isDirectory() ? filesUnder(join(dir, e.name), `${rel}/${e.name}`) : e.isFile() ? [`${rel}/${e.name}`] : []);
-}
+
 
 // owner — id агента: в общих файлах проекта (.git/info/exclude) у каждого агента свой блок.
 // owners — файлы других целей (канонический путь → цель): второй владелец одного файла — конфликт
@@ -428,10 +424,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   const who = ADAPTERS[owner]?.title ?? owner;
   const note = (s: string) => { const n = (result.notes ??= []); if (!n.includes(s)) n.push(s); };
   // Текст SKILL.md без строки name и без разницы переводов строк: копия импорта отличается от командной только name
-  const plainText = (rel: string, text: string) => {
-    const t = text.replace(/\r\n/g, "\n");
-    return /(^|\/)SKILL\.md$/i.test(rel) ? t.replace(/^(---\n[\s\S]*?)^name:.*\n/m, "$1") : t;
-  };
+  const plainText = skillText;
   const skillVerdict = new Map<string, boolean>(); // каталог skill (логический) → не класть
   // true — файл не пишем (справка уже есть)
   const viaLink = (f: RenderedFile & { mode: "own" }, link: TeamLink): boolean => {
