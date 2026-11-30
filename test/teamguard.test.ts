@@ -27,7 +27,9 @@ test("R3: неотслеживаемый симлинк на файл коман
   expect(readFileSync(`${f.dir}/team.md`, "utf8")).toBe("team");
 });
 
-test("П4: отслеживаемая ссылка-каталог не канал доставки личных skills", () => {
+// Круг 12q: отслеживаемая ссылка-каталог на папку внутри того же репо — канал доставки (раньше П4 — отказ): файл ложится
+// в цель ссылки, git цели его не видит (exclude); защита файлов команды — по настоящему пути
+test("П4 → 12q: отслеживаемая ссылка-каталог внутри репо — личный skill ложится в её цель", () => {
   const f = fixture();
   mkdirSync(`${f.dir}/.agents/skills`, { recursive: true });
   mkdirSync(`${f.dir}/.claude`);
@@ -36,9 +38,9 @@ test("П4: отслеживаемая ссылка-каталог не кана�
   const blob = f.git("hash-object", "-w", "--stdin");
   f.git("update-index", "--add", "--cacheinfo", `120000,${blob.stdout.toString().trim()},.claude/skills`);
   const actions = f.make(".claude/skills/personal/SKILL.md");
-  expect(actions.some((a) => a.kind === "conflict")).toBe(true);
+  expect(actions.some((a) => a.kind === "conflict")).toBe(false);
   apply(actions, emptyState());
-  expect(existsSync(`${f.dir}/.agents/skills/personal/SKILL.md`)).toBe(false);
+  expect(existsSync(`${f.dir}/.agents/skills/personal/SKILL.md`)).toBe(true);
 });
 
 test("R3: GIT_INDEX_FILE чужого репо не отключает защиту", () => {
@@ -108,7 +110,9 @@ test("R3: TOML проверяет логическую ссылку команд
   expect(readFileSync(`${f.dir}/personal.toml`, "utf8")).toBe("# personal\n");
 });
 
-test("П3/П4: миграция учёта сохраняет защиту логического пути при clean", () => {
+// Круг 12q: прежний логический путь через ссылку команды внутри репо — не защита; свой файл по учёту (тот же хеш,
+// не отслеживается git) clean убирает, как любой свой
+test("П3/П4 → 12q: учёт по логическому пути через ссылку команды — clean убирает свой файл", () => {
   const f = fixture();
   put(`${f.dir}/physical/personal/SKILL.md`, "old");
   symlinkSync(`${f.dir}/physical`, `${f.dir}/logical`, process.platform === "win32" ? "junction" : "dir");
@@ -121,8 +125,8 @@ test("П3/П4: миграция учёта сохраняет защиту ло�
   const prev = Object.values(loadManifest(manifest).targets)[0];
   const actions = plan({ warnings: [], files: [] }, { scope: "project", dir: f.dir, rel: "p" },
     { home: f.home, workspace: f.ws, os: "linux", vars: {} }, prev, true);
-  expect(actions.some((a) => a.kind === "conflict")).toBe(true);
-  expect(actions.some((a) => a.kind === "delete")).toBe(false);
+  expect(actions.some((a) => a.kind === "conflict")).toBe(false);
+  expect(actions.some((a) => a.kind === "delete")).toBe(true);
   apply(actions, prev);
-  expect(readFileSync(`${f.dir}/physical/personal/SKILL.md`, "utf8")).toBe("old");
+  expect(existsSync(`${f.dir}/physical/personal/SKILL.md`)).toBe(false);
 });

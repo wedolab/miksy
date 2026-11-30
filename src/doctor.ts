@@ -95,6 +95,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const explained = new Set<string>(); // «файл|ИМЯ» из literalFindings (круг 11u)
   let portableUsed = false; // MCP-серверы какой-то цели запускает команда miksy (miksy mcp)
   const advice: Finding[] = []; // нужно действие пользователя в агенте (доверие проекта Claude)
+  const linkNotes: Finding[] = []; // skills через ссылку команды (круг 12q): что не записано и почему
   const trust: Finding[] = [];
   const pendingTrust: PendingTrust[] = []; // нужно решение пользователя (исполняемые настройки агента)
   const declined: PendingTrust[] = []; // пользователь отказал в доверии (miksy trust)
@@ -153,6 +154,8 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
       for (const f of result.files) if (f.mode === "own" && f.skillSecret) secretCopies.set(f.skillSecret, (secretCopies.get(f.skillSecret) ?? new Set()).add(`${adapter.id}|${t.title}|${f.path}`));
       for (const w of result.warnings) if (/^skill .*ссылка .*не доставлен/.test(w) && !skillLinks.some((x) => x.detail === w)) skillLinks.push({ agent: "—", target: "", detail: w });
       for (const a of result.advice ?? []) advice.push({ ...where, detail: a });
+      // «кладу туда» — о записи, которую сделает sync: её doctor и так показывает как «устарело»
+      for (const n of result.notes ?? []) if (!/ кладу туда;/.test(n)) linkNotes.push({ ...where, detail: n });
       if (result.portable) portableUsed = true;
       for (const w of result.persistent ?? []) persistent.push({ ...where, detail: w });
       for (const w of result.warnings.filter((w) => /пустой в local\/secrets\.env/.test(w))) emptySecrets.push({ ...where, detail: w });
@@ -522,6 +525,11 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
     info.push(`Нужно действие в агенте (${advice.length}):`);
     for (const f of (verbose ? advice : advice.slice(0, 8))) info.push(`  ${f.agent}  ${f.target}  ${f.detail}`);
     if (!verbose && advice.length > 8) info.push(`  … ещё ${advice.length - 8} (--verbose)`);
+  }
+  if (linkNotes.length) {
+    info.push(`Skills и папки команды (${linkNotes.length}):`);
+    for (const f of (verbose ? linkNotes : linkNotes.slice(0, 8))) info.push(`  ${f.agent}  ${f.target}  ${f.detail}`);
+    if (!verbose && linkNotes.length > 8) info.push(`  … ещё ${linkNotes.length - 8} (--verbose)`);
   }
   if (info.length) out.push("", "Справочно:", ...info);
 

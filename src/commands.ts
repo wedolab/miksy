@@ -45,6 +45,7 @@ import { freshNoModes, noModesText, resetModes } from "./modes";
 import { acquireLock, holderText, otherWriter, releaseLock } from "./runlock";
 import { awayDirs, dirChange, dirNote, foundDirs, missingText, moveText, noteAgentDir, shownPath } from "./agentdirs";
 import { updateNotice } from "./updatecheck";
+import { candidates, type HintPair, type HintSkill, hintText, layerSkill, newHints } from "./skillhints";
 
 // Ссылка (в том числе битая)
 const isLinkPath = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
@@ -222,6 +223,8 @@ function tally(list: Action[]): number {
 }
 let writtenMerges: { state: TargetState; actions: Action[]; agent: string }[] = [];
 let deliveredSkills = new Map<string, string[]>();
+// Похожие skills у команды (круг 12q, src/skillhints.ts): «проект|skill слоя» → командные кандидаты, по всем агентам запуска
+let hintPairs = new Map<string, HintPair>();
 // Доверие ждёт решения пользователя (исполняемые настройки агента): разбор в конце sync
 let pendingTrust = new Map<string, { p: PendingTrust; adapter: Adapter; t: TargetSpec }>();
 // Группы машины; агенты этого запуска
@@ -236,6 +239,25 @@ let forgetDirs = new Map<string, boolean>();
 // clean проектов с отметкой «проект забыт» в этом запуске — подсказка, что могло остаться (выпуск 0.2.1, A12)
 let forgottenRun = new Set<string>();
 
+// Кандидаты в похожие для skills слоёв проекта: командные skills, которые этот агент видит (в том числе через ссылку
+// команды). Сбой разбора репо — без подсказки
+function collectHints(adapter: Adapter, t: TargetSpec) {
+  if (t.target.scope !== "project" || t.target.group) return;
+  const mine = t.cfg.skills.filter((s) => !s.item.team && !(t.cfg.skillExcludes ?? []).includes(s.item.name));
+  if (!mine.length) return;
+  let team: HintSkill[];
+  try { team = scanTeamSkills(t.target.dir, READERS).skills.filter((s) => s.seenBy.includes(adapter.id)).map((s) => ({ name: s.name, description: s.source.description })); }
+  catch { return; }
+  if (!team.length) return;
+  for (const s of mine) {
+    const found = candidates(layerSkill(s.item), team);
+    if (!found.length) continue;
+    const key = `${fold(pathKey(t.target.dir))}|${s.item.name}`;
+    const was = hintPairs.get(key);
+    hintPairs.set(key, { project: t.target.rel || t.target.dir, skill: s.item.name, team: [...new Set([...(was?.team ?? []), ...found])] });
+  }
+}
+
 // Состояние одного запуска sync/clean: мастер setup выполняет несколько команд в одном процессе
 function resetRun() {
   runSecrets = new Map();
@@ -244,6 +266,7 @@ function resetRun() {
   runFailed = { skipped: 0, partial: 0, files: 0, trust: 0 };
   writtenMerges = [];
   deliveredSkills = new Map();
+  hintPairs = new Map();
   pendingTrust = new Map();
   runGroups = [];
   runAgents = new Set();
@@ -471,6 +494,7 @@ function runTarget(
   // уже нет (действие «новый» только при первой записи; круг 11i-2)
   if (cmd === "sync") result.warnings.push(...skillSecretCopies(result, actions));
   observe?.({ agent: adapter.id, title: t.title, scope: t.target.scope, ...(t.target.scope === "project" && { dir: t.target.dir }), actions, warnings: result.warnings });
+  if (cmd === "sync") collectHints(adapter, t);
   let conflicts = actions.filter((a) => a.kind === "conflict").length;
   // Файлы секретов, нужные этой цели (значения — только в local/secrets/, имена — в выводе)
   // Каталог секретов — ссылка на открытую или битую папку: файлы секретов не записать — отказ каждой цели, которой их нужно
@@ -513,6 +537,8 @@ function runTarget(
     // При --all цель без изменений печатается, только если есть предупреждения — чтобы было видно, чьи они
     if (!quiet || result.warnings.length) console.log(`${t.title}: изменений нет`);
     for (const w of result.warnings) console.log("  предупреждение: " + w);
+    // Справка плана (круг 12q) — при цели без изменений только вместе с её заголовком: при --all не шумит каждый sync
+    if (!quiet || result.warnings.length) for (const n of result.notes ?? []) console.log("  справка: " + n);
     // Учёт нужных секретов — и без изменений файлов (учёт прежней версии их не знал)
     const st = manifest.targets[id];
     const names = runSecrets.get(id)!;
@@ -575,6 +601,7 @@ function runTarget(
     console.log(`${t.title}${isGroup(cmd, t) ? ` (${markedKind(t.target)})` : ""}  [${t.cfg.layers.join(" → ") || "—"}]\n` + [...secretPlan, ...visible.map(describe)].join("\n"));
   else if (!quiet || result.warnings.length) console.log(`${t.title}: изменений нет`);
   for (const w of result.warnings) console.log("  предупреждение: " + w);
+  if (visible.length || secretPlan.length || !quiet || result.warnings.length) for (const n of result.notes ?? []) console.log("  справка: " + n);
   if ("dry-run" in flags) {
     for (const n of wanted) secretsDone.add(n);
     deliveredSkills.set(targetKey(t), [...(deliveredSkills.get(targetKey(t)) ?? []), ...deliveredSkillNames(result, actions, t.target)]);
@@ -1083,6 +1110,12 @@ export function runCommand(cmd: string, rest: string[], io: { ask?: Ask | null; 
     if (why) {
       console.log(`\n${why}: в проекты с git ${cmd === "doctor" ? "проверка не заглядывала" : "ничего не записано и ничего не убрано"} — повторите команду.`);
       code = worstCode(code, 1);
+    }
+    // Похожие skills у команды (круг 12q, src/skillhints.ts) — перед строкой о новой версии; план (--dry-run) показывает,
+    // но не запоминает. Код возврата не меняет
+    if (top && cmd === "sync" && !("out" in flags) && hintPairs.size) {
+      const fresh = newHints(configRoot(), [...hintPairs.values()], !("dry-run" in flags));
+      if (fresh.length) console.log(`\n${hintText(fresh)}`);
     }
     // Новая версия miksy (круг 12o, src/updatecheck.ts) — последней строкой sync (кроме плана и песочницы), doctor и
     // setup: её видят и человек, и агент, который запускал команду. Код возврата не меняет

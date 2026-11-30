@@ -176,6 +176,15 @@ export function indexModes(dir: string): Map<string, string> | null {
   return cache ? indexOf(dir).modes : null;
 }
 
+// Ссылка, записанная в git (режим 120000): каталог-симлинк команды или его заглушка-файл (круг 12q). Сбой git — исключение
+export function indexLink(dir: string, rel: string): boolean {
+  const modes = indexModes(dir);
+  if (modes) return modes.get(rel) === "120000";
+  const r = run(dir, ["ls-files", "-s", "-z", "--", `:(literal)${rel}`]);
+  if (r.code !== 0) throw failIn("ls-files", dir, gitWhy(r.err, r.code));
+  return r.out.split("\0").some((e) => e.startsWith("120000 ") && e.slice(e.indexOf("\t") + 1) === rel);
+}
+
 // Совпадение с индексом только регистром (:(icase)): отслеживаемое, если это не два разных
 // существующих файла. Файла нет на диске — тоже отслеживаемое: на регистронезависимой ФС запись
 // создала бы изменение командного файла; на регистрозависимой — ложный конфликт, безопасная сторона

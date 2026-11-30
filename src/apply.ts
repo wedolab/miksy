@@ -17,6 +17,7 @@ import { configRoot } from "./load";
 import { ensurePrivateLocal } from "./secretfiles";
 import { modesWork, modeSys, noModeAt, setMode } from "./modes";
 import { aliasesOf } from "./agentid";
+import { stubAdvice, type TeamLink, teamLinkOn } from "./teamlink";
 import { allMiksyLines, blocksOf, coveredBy, exactLine, excludeLine, type ExcludeBlock, lineAlive, lineRel, removeBlock, setBlock } from "./excludeblocks";
 import { ensureMachineId, machineId, machineUnknown, noteSkipped } from "./machineid";
 import { editToValue, JsoncError, parseJsonc, readJsoncText, sameValue } from "./jsonc";
@@ -299,6 +300,18 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     }
     return null;
   };
+  // Ссылка команды на пути файла проекта (круг 12q; src/teamlink.ts) — по каталогу файла
+  const linkMemo = new Map<string, TeamLink | null>();
+  const linkOf = (path: string): TeamLink | null => {
+    if (target.scope !== "project" || projectGitError) return null;
+    const k = dirname(path);
+    if (!linkMemo.has(k)) {
+      let v: TeamLink | null = null;
+      try { v = teamLinkOn(target.dir, path, nestedRepo); } catch (e) { failed(path, e); }
+      linkMemo.set(k, v);
+    }
+    return linkMemo.get(k)!;
+  };
   const gitChecked = new Map<string, string | null>();
   const gitRefusal = (path: string): string | null => {
     if (gitChecked.has(path)) return gitChecked.get(path)!;
@@ -323,7 +336,8 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       // ссылка указывает на чужой объект, и его git-статус к этому файлу не относится
       for (const alias of prev.aliases?.[pathKey(path)] ?? []) {
         if (top) break;
-        if (pathKey(alias) === pathKey(path)) top = protectedBy(alias);
+        // Путь через ссылку команды с целью в репо (круг 12q) — не защита: командная там ссылка, а не файл
+        if (pathKey(alias) === pathKey(path) && !linkOf(alias)?.real) top = protectedBy(alias);
       }
       if (top) why = `файл или симлинк отслеживается git-репо ${top} — принадлежит команде (даже с --force)`;
     } catch (e) {
@@ -409,6 +423,65 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     && (exactLine(mine, rel) || (inside(pathKey(path), target.dir) && exactLine(mine, relOf(pathKey(path)))));
   const covered = (rel: string, path: string) => target.scope === "project" && (coveredRel(rel) || (inside(pathKey(path), target.dir) && coveredRel(relOf(pathKey(path)))));
 
+  // Ссылка команды на пути файла skill (круг 12q; src/teamlink.ts): папка skills агента — симлинк из git на общую папку
+  // репо. Цель внутри репо — пишем в неё (учёт, бэкап, exclude — по настоящему пути); иначе — справка, не конфликт
+  const who = ADAPTERS[owner]?.title ?? owner;
+  const note = (s: string) => { const n = (result.notes ??= []); if (!n.includes(s)) n.push(s); };
+  // Текст SKILL.md без строки name и без разницы переводов строк: копия импорта отличается от командной только name
+  const plainText = (rel: string, text: string) => {
+    const t = text.replace(/\r\n/g, "\n");
+    return /(^|\/)SKILL\.md$/i.test(rel) ? t.replace(/^(---\n[\s\S]*?)^name:.*\n/m, "$1") : t;
+  };
+  const skillVerdict = new Map<string, boolean>(); // каталог skill (логический) → не класть
+  // true — файл не пишем (справка уже есть)
+  const viaLink = (f: RenderedFile & { mode: "own" }, link: TeamLink): boolean => {
+    const where = `${link.shown ?? link.to} (ссылка ${link.rel} в git)`;
+    if (link.refuse) {
+      note(link.stub
+        ? `${who}: ${link.refuse}. Skills слоя туда не кладу. Чтобы ${who} видел skills команды: ${stubAdvice(target.dir as string, link.rel)}`
+        : `${who}: ${link.refuse} — skills слоя туда не кладу; если команда так задумала, делать ничего не нужно`);
+      return true;
+    }
+    // Копии командных skills не нужны: папка skills агента и есть папка команды — что лежит в ней, агент видит сам
+    // (Claude находит skill по папке при любом name — проверено вживую в 12q)
+    if (f.team) {
+      note(`${who} читает skills прямо из папки команды ${where}: копии командных skills туда не кладу — то, что лежит в этой папке, ${who} видит сам`);
+      return true;
+    }
+    const c = f.path.match(collectionRx());
+    if (!c || target.scope !== "project") return false;
+    const dirRel = c[1];
+    if (skillVerdict.has(dirRel)) return skillVerdict.get(dirRel)!;
+    const name = dirRel.split("/").pop()!;
+    let skip = false;
+    try {
+      const real = canonical(join(target.dir, dirRel));
+      const files = existsSync(real) ? filesUnder(real, "") : [];
+      const ours = files.some((r) => pathKey(real + r) in prev.files || exactLine(mine, relOf(pathKey(real + r))));
+      if (files.length && !ours) {
+        note(`у команды уже есть skill ${name} в ${where} — ваш ${name} из слоя туда не кладу, файлы команды не трогаю (${who} видит командный); нужен именно ваш — переименуйте его в слое`);
+        skip = true;
+      } else if (!files.length) {
+        const mineFiles = new Map(result.files.filter((x) => x.base === "project" && x.mode === "own" && x.path.startsWith(dirRel + "/"))
+          .map((x) => [x.path.slice(dirRel.length), plainText(x.path, (x as { content: string }).content)] as const));
+        const parent = dirname(real);
+        let same: string | null = null;
+        for (const e of existsSync(parent) ? readdirSync(parent, { withFileTypes: true }) : []) {
+          if (!e.isDirectory()) continue;
+          const theirs = filesUnder(join(parent, e.name), "");
+          if (theirs.length !== mineFiles.size || !theirs.every((r) => mineFiles.has(r))) continue;
+          if (theirs.every((r) => { try { return plainText(r, readFileSync(join(parent, e.name) + r, "utf8")) === mineFiles.get(r); } catch { return false; } })) { same = e.name; break; }
+        }
+        if (same) {
+          note(`skill ${name} из слоя совпадает со skill команды ${same} в ${where} — ${who} его уже видит; копию не кладу`);
+          skip = true;
+        } else note(`${who} читает skills из папки команды ${where} — skill ${name} кладу туда; git его не видит (строки в .git/info/exclude)`);
+      }
+    } catch (e) { failed(join(target.dir, dirRel), e); }
+    skillVerdict.set(dirRel, skip);
+    return skip;
+  };
+
   // Файлы целиком
   const wanted = new Set<string>();
   for (const f of result.files) {
@@ -416,12 +489,18 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     const path = abs(f.base, f.path);
     wanted.add(pathKey(path));
     const roots = [rootFor(f.base, path)];
+    // Ссылка команды — до проверки «вне цели»: ссылка наружу — справка, а не конфликт
+    const link = f.base === "project" && safeRelative(f.path) ? linkOf(path) : null;
+    if (link && viaLink(f, link)) continue;
     const outside = !safeRelative(f.path) ? "путь адаптера выходит за пределы цели" : escapes(path, ...roots);
     if (outside) {
       actions.push({ kind: "conflict", abs: path, why: `${outside} — не пишу` });
       continue;
     }
-    const git = gitRefusal(path);
+    // Через ссылку команды — проверки git по настоящему пути: сама ссылка командная, а файл в её цели — нет
+    let git: string | null;
+    try { git = gitRefusal(link?.real ? canonical(path) : path); }
+    catch (e) { git = (e as Error).message; }
     if (git) {
       actions.push({ kind: "conflict", abs: path, why: `${git} — не пишу` });
       continue;
@@ -434,7 +513,8 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     }
     // Импортированные и личные skills размещаются по одним правилам.
     let team: string | null = null;
-    try { team = teamCollection(path); }
+    // Через ссылку команды запрет С22 снят: строки exclude — по файлу (12n), командные файлы git не прячет
+    try { team = link?.real ? null : teamCollection(path); }
     catch (e) { team = `(${gitText(e, path)})`; failed(path, e); }
     if (team) {
       actions.push({ kind: "conflict", abs: path, why: `каталог ${team} версионирует команда (в индексе есть её файлы) — личный файл не кладу: он лежал бы среди командных и был бы скрыт exclude` +
