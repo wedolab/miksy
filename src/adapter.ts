@@ -28,7 +28,10 @@ export type Inherits = { rules?: boolean; skills?: boolean; mcp?: boolean };
 // skillSecret — копия файла-секрета skill слоя («<skill>/<файл>»; skillFiles): секрет хранится не только в local/ (круг 11i-2).
 export type RenderedFile = { sensitive?: boolean } & (
   | { base: "home" | "project" | "local"; path: string; mode: "own"; content: string; block?: boolean; executable?: boolean; team?: boolean; skillSecret?: string; mcp?: { format: "json" | "toml"; key: string } }
-  | { base: "home" | "project"; path: string; mode: "merge"; format: "json" | "toml"; key: string[]; data: unknown; optional?: boolean; secretKeys?: string[] });
+  | { base: "home" | "project"; path: string; mode: "merge"; format: "json" | "toml"; key: string[]; data: unknown; optional?: boolean; secretKeys?: string[];
+      // TOML (круг 12t): ключи верхнего уровня, которыми miksy владеет в файле пользователя (Codex — правила), и как их
+      // назвать человеку
+      fields?: Record<string, { value: string; title: string }> });
 
 // keep — MCP, пропущенные ядром (не хватает переменных, секрет нельзя доставить): уже записанные
 // определения не удаляются. noKeep (ставит адаптер) — пропущенные, которые оставлять нельзя
@@ -64,7 +67,24 @@ export interface RenderResult {
   mergeValues?: Record<string, Record<string, Record<string, string>>>;
   // Серверы команды проекта для этого агента (круг 12s, src/teammcp.ts) — заполняет ядро: решения, doctor, explain
   team?: TeamStatus;
+  // Записи пользователя в файлах агента (круг 12t, src/userentries.ts). Ставит ядро: runDefs — что запускают серверы,
+  // которые miksy даёт агенту (для «повтор под другим именем»), origins — откуда сервер (слой, команда); take, drop —
+  // sync --take / --drop. Заполняет plan: userEntries — справки и вопросы, taken — что заменено или убрано
+  runDefs?: Record<string, TeamDef[]>;
+  origins?: Record<string, string>;
+  take?: string[];
+  drop?: string[];
+  userEntries?: UserEntry[];
+  taken?: string[];
 }
+
+// Запись пользователя в файле агента, которую miksy не меняет (круг 12t): differs — то же имя, другое содержимое (своя
+// не пишется); field — свой ключ агента (правила Codex); dupe — запись повторяет сервер miksy под другим именем. cmd —
+// команда замены (--take) или удаления (--drop) целиком, с путём
+// where — адрес записи в файле (как у конфликта: «<файл> ["ключ"].<имя>» или «<файл> <таблица>.<имя>»)
+// fields — какими полями запись отличается (имена, без значений: в них бывают секреты); extra — запись та же по смыслу, но в
+// ней есть поля, которых нет у записи miksy (переписать — потерять их)
+export type UserEntry = { kind: "differs" | "field" | "dupe"; file: string; name: string; agent: string; of?: string; origin?: string; title?: string; same?: boolean; cmd: string; where?: string; fields?: string[]; extra?: string[] };
 
 // Серверы команды проекта для агента: state — TeamState (src/teammcp.ts); line — что выполнится (без значений env и
 // заголовков); errors — командные файлы, которые не разбираются
@@ -108,6 +128,9 @@ export interface Adapter {
   // важности; read — разбор (файл не разбирается — исключение). Серверы из них miksy передаёт агентам, которые этот
   // файл не читают (src/teammcp.ts); сам агент из чужих командных файлов получает только имена, которых нет в его файлах
   teamMcp?: { files: string[]; read(text: string, file: string): TeamRead };
+  // Запись сервера в конфиге агента (его родная форма) в общей форме TeamDef (круг 12t): совпадение записи пользователя
+  // с записью miksy по смыслу и повтор под другим именем; null — запись не разобрать
+  entryDef?(entry: unknown): TeamDef | null;
   // MCP, которые агент заводит сам для своей работы (не пользовательские) — doctor их не показывает
   internalMcp?: string[];
   // Каталоги, где агент уже работал (кандидаты в проекты помимо git-репо)

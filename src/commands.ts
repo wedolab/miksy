@@ -38,7 +38,8 @@ import { prepareSandbox, syncOut } from "./sync";
 import { applyMark, layerPath, markPlan, plainDirs, plainText, targetDir } from "./target";
 import { type AgentId, formatTeamSkills, scanTeamSkills, type TeamSkill } from "./teamskills";
 import { skillSwitch } from "./skilloff";
-import type { Adapter, TeamStatus } from "./adapter";
+import type { Adapter, TeamStatus, UserEntry } from "./adapter";
+import { userSeen, userText } from "./userentries";
 import { freshTeamAsks, freshTeamNotes, projectNotes, teamNotesText, teamPending } from "./teammcp";
 import type { Machine, McpServer, Resolved } from "./types";
 import { placementFor } from "./registry";
@@ -46,7 +47,7 @@ import type { Placement } from "./placement";
 import { backupsRefusal, checkLocalAccess, ensurePrivateLocal, noPermsText, tolerateOpenLocal, linkedDir, localAccessText, neededSecrets, pruneSecretFiles, secretFileState, secretsDir, secretWritable, writeSecretFiles } from "./secretfiles";
 import { freshNoModes, noModesText, resetModes } from "./modes";
 import { acquireLock, holderText, otherWriter, releaseLock } from "./runlock";
-import { awayDirs, dirChange, dirNote, foundDirs, missingText, moveText, noteAgentDir, shownPath } from "./agentdirs";
+import { awayDirs, dirChange, dirNote, foundDirs, homePath, missingText, moveText, noteAgentDir, shownPath } from "./agentdirs";
 import { updateNotice } from "./updatecheck";
 import { candidates, type HintPair, type HintSkill, hintText, layerSkill, newHints } from "./skillhints";
 
@@ -76,7 +77,10 @@ export const USAGE = `miksy — раскладывает ваши правила
                                проект текущего каталога (и из его подпапки)
     --dry-run                  только показать, что будет записано
     --force                    заменить и файлы, правленные вручную или чужие (с копией)
-    --agent <имя>              один агент: ${Object.keys(ADAPTERS).join(", ")}
+    --take <имя>[,<имя>]       в файле агента, который вы сделали сами, заменить вашу запись
+                               с этим именем вариантом miksy (с копией); sync подскажет команду
+    --drop <имя>[,<имя>]       убрать вашу запись, которая повторяет сервер miksy (с копией)
+    --agent <имя>             один агент: ${Object.keys(ADAPTERS).join(", ")}
                                (без флага — агенты из local/machine.yaml)
     --machine-was <номер>      номер этой машины сменился (переустановили систему, пропал
                                local/state/machine-salt): блоки .git/info/exclude проектов с
@@ -239,6 +243,11 @@ let hintPairs = new Map<string, HintPair>();
 let pendingTrust = new Map<string, { p: PendingTrust; adapter: Adapter; t: TargetSpec; adapters?: Adapter[] }>();
 // Серверы команды проектов этого запуска (круг 12s, src/teammcp.ts): проект → цель и итог каждого агента
 let teamRun = new Map<string, { t: TargetSpec; list: TeamStatus[] }>();
+// Записи пользователя в файлах агентов этого запуска (круг 12t, src/userentries.ts): справки и вопросы «убрать повтор?»,
+// файлы, которые запуск обошёл, и что заменено или убрано по --take / --drop
+let userRun = new Map<string, { e: UserEntry; adapter: Adapter; t: TargetSpec }>();
+let userDone = new Set<string>();
+let takenRun = new Set<string>();
 // Группы машины; агенты этого запуска
 let runGroups: Group[] = [];
 let runAgents = new Set<string>();
@@ -281,6 +290,9 @@ function resetRun() {
   hintPairs = new Map();
   pendingTrust = new Map();
   teamRun = new Map();
+  userRun = new Map();
+  userDone = new Set();
+  takenRun = new Set();
   runGroups = [];
   runAgents = new Set();
   allMode = false;
@@ -489,6 +501,9 @@ function runTarget(
       const r = renderFor(adapter, t, machine, secrets, prev, placementOf(t, machine, secrets, manifest), groupRules(adapter, manifest));
       result = r.result;
       skillsSeen = r.skillsSeen;
+      // sync --take / --drop (круг 12t): заменить записи пользователя формой miksy, убрать его повторы серверов miksy
+      if (flags.take) result.take = flags.take.split(",").map((x) => x.trim()).filter(Boolean);
+      if (flags.drop) result.drop = flags.drop.split(",").map((x) => x.trim()).filter(Boolean);
       const exposed = unprotectedSecrets(result, t.target, secrets);
       if (exposed) result.warnings.push(exposed);
       result.warnings.push(...groupWarnings(adapter, t, manifest, machine));
@@ -508,12 +523,17 @@ function runTarget(
   }
   const p = result.trustPending;
   if (cmd === "sync" && p && !p.declined) pendingTrust.set(`${fold(pathKey(p.dir))}|${p.agent}`, { p, adapter, t });
-  if (cmd === "sync") result.warnings.push(...literalHints(actions, secrets, t.target.scope === "global" ? "--global" : t.target.dir, adapter.id));
+  if (cmd === "sync") result.warnings.push(...literalHints(actions, secrets, t.target.scope === "global" ? "--global" : t.target.dir, adapter.id, result.userEntries));
   // Файл-секрет skill (git конфигурации его игнорирует) впервые копируется в эту цель — одна строка, при следующих sync
   // уже нет (действие «новый» только при первой записи; круг 11i-2)
   if (cmd === "sync") result.warnings.push(...skillSecretCopies(result, actions));
   observe?.({ agent: adapter.id, title: t.title, scope: t.target.scope, ...(t.target.scope === "project" && { dir: t.target.dir }), actions, warnings: result.warnings });
   if (cmd === "sync") collectHints(adapter, t);
+  if (cmd === "sync") {
+    for (const e of result.userEntries ?? []) userRun.set(JSON.stringify(e), { e, adapter, t });
+    for (const f of result.files) if (f.mode === "merge") userDone.add(pathKey(f.base === "project" && t.target.scope === "project" ? join(t.target.dir, f.path) : homePath(machine, adapter.id, f.path)));
+    for (const n of result.taken ?? []) takenRun.add(n);
+  }
   if (cmd === "sync" && result.team) {
     const k = fold(pathKey(result.team.dir));
     const e = teamRun.get(k) ?? { t, list: [] };
@@ -1620,6 +1640,24 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
 
       // Серверы команды без решения (круг 12s): строка и вопрос — только когда набор таких серверов проекта изменился
       // (Enter — «решить позже» — больше не спрашивает, пока набор тот же); doctor показывает их всегда
+      // Записи пользователя в файлах агентов (круг 12t): новые справки — один раз; повтор сервера miksy — вопрос «убрать?»
+      // в терминале (без терминала — команда в строке); все — doctor
+      const seenUser = userSeen(configRoot(), [...userRun.values()].map((x) => x.e), new Set([...userDone, ...[...userRun.values()].map((x) => pathKey(x.e.file))]));
+      if (seenUser.fresh.length) {
+        console.log(`\nВаши записи в файлах агентов — miksy их не меняет (новое с прошлого раза; все — miksy doctor):`);
+        for (const e of seenUser.fresh) console.log("  " + userText(e));
+        if (!("dry-run" in flags) && ask) for (const e of seenUser.fresh.filter((x) => x.kind === "dupe")) {
+          const a = ask.line(`Убрать вашу запись ${e.name} из ${e.file} — она повторяет ${e.of}? [y/N] (y — убрать, бэкап будет; n — оставить и больше не спрашивать; Enter — решить позже)`)?.trim().toLowerCase();
+          if (a && /^(y|yes|д|да)$/.test(a)) {
+            const x = userRun.get(JSON.stringify(e))!;
+            conflicts += runTarget("sync", x.adapter, machine, x.t, manifest, { drop: e.name }, false);
+          } else if (a && /^(n|no|н|нет)$/.test(a)) seenUser.answer(e, "no");
+        }
+      }
+      if (!("dry-run" in flags)) seenUser.save();
+      for (const [flag, what] of [["take", "заменять"], ["drop", "убирать"]] as const)
+        for (const n of (flags[flag] ?? "").split(",").map((x) => x.trim()).filter(Boolean))
+          if (!takenRun.has(n)) console.log(`\n--${flag} ${n}: в файлах агентов нет вашей записи ${n}, которую miksy ${flag === "take" ? "мог бы заменить своей (отличается от сервера или правил miksy)" : "считает повтором своего сервера"} — ${what} нечего`);
       // Справки «не передаю» о серверах команды (круг 12s): только новые с прошлого показа, одна строка на сервер, файл и
       // причину — агенты и проекты списком; все — doctor и explain
       const teamNotes = teamNotesText(freshTeamNotes(configRoot(), [...teamRun.values()].map((e) => ({ dir: e.list[0]!.dir, rel: e.list[0]!.rel || e.list[0]!.dir, notes: projectNotes(e.list) })), !("dry-run" in flags)));

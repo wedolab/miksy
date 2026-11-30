@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import type { RenderedFile, RenderResult, Target } from "./adapter";
+import type { RenderedFile, RenderResult, Target, UserEntry } from "./adapter";
+import { adoptable, dupeOf, entryOf, lostKeys, sameEntry, sameRun, userCmd } from "./userentries";
 import { canonical, escapes, guard, inside, safeRelative } from "./bounds";
-import { fold, pathKey, slash } from "./paths";
+import { fold, pathKey, quoteArg, slash } from "./paths";
 import { headerMark } from "./marks";
 import { ADAPTERS } from "./agents";
 import { GitError, gitMemo, gitSpawn, gitText, gitWhy, protectedBy, trackedPaths } from "./git";
@@ -22,7 +23,7 @@ import { filesUnder, skillText } from "./placement";
 import { allMiksyLines, blocksOf, coveredBy, exactLine, excludeLine, type ExcludeBlock, lineAlive, lineRel, removeBlock, setBlock } from "./excludeblocks";
 import { ensureMachineId, machineId, machineUnknown, noteSkipped } from "./machineid";
 import { editToValue, JsoncError, parseJsonc, readJsoncText, sameValue } from "./jsonc";
-import { definitionHash, differingFields, mcpTables, ownedTomlParts, parseToml, removeTables, replaceOwnedMcp, splitToml, stripMarkers } from "./toml";
+import { definitionHash, differingFields, mcpTables, ownedTomlParts, parseToml, removeTables, removeTopField, replaceOwnedMcp, setTopField, splitToml, stripMarkers } from "./toml";
 
 // roots — где путь обязан остаться после раскрытия симлинков (проект, домашний каталог);
 // apply перепроверяет непосредственно перед записью и удалением
@@ -46,7 +47,7 @@ export type Action = { sensitive?: boolean; original?: boolean; restoreBlock?: b
   // папке (machine: под строкой её блока exclude, круг 10z)
   | { kind: "release"; abs: string; owner?: string; machine?: true }
   | { kind: "merge"; abs: string; key: string[]; set: Record<string, unknown>; remove: string[]; adopt: string[]; own: string[]; roots?: string[]; beforeHash?: string }
-  | { kind: "toml"; abs: string; table: string; content: string; beforeHash: string; names: string[]; definitions?: Record<string, string>; written?: string[]; roots?: string[] }
+  | { kind: "toml"; abs: string; table: string; content: string; beforeHash: string; names: string[]; definitions?: Record<string, string>; written?: string[]; roots?: string[]; fields?: Record<string, string> }
   // lines — итоговые строки блока; pre — на время apply (ещё и удаляемые файлы): пишется до файлов
   // unrecorded — строки не записываются в учёт (clean цели без учёта: оставшиеся строки — от забытого учёта)
   // Круг 10z (у каждой машины свой блок): lines — строки блока этой машины; current — свои строки до плана; claim —
@@ -222,6 +223,13 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   if (target.scope === "project") target = { ...target, dir: result.clean ? pathKey(target.dir) : canonical(target.dir) };
   prev = canonicalState(prev);
   const actions: Action[] = [];
+  // Записи пользователя в файлах агента (круг 12t, src/userentries.ts): sync --take заменяет названные формой miksy,
+  // --drop убирает повтор сервера miksy; справки и вопросы — в result.userEntries (печатает sync, показывает doctor)
+  const take = new Set(result.take ?? []), drop = new Set(result.drop ?? []);
+  const origins = result.origins ?? {};
+  const userNote = (e: UserEntry) => { if (!(result.userEntries ??= []).some((x) => JSON.stringify(x) === JSON.stringify(e))) result.userEntries.push(e); };
+  // Запись пользователя запускает то же, что сервер miksy с этим именем (записана по-своему)
+  const runsSame = (entry: unknown, name: string) => { const d = entryOf(owner, entry); return !!d && (result.runDefs?.[name] ?? []).some((x) => sameRun(d, x)); };
   // local/ конфигурации: сгенерированные обёртки и helper-ы секретов (base "local")
   const localRoot = canonical(join(configRoot(), "local"));
   // Домашние файлы агента — в его папке настроек, если она не стандартная (src/agentdirs.ts; круг 12m): корни записи —
@@ -794,9 +802,12 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
         continue;
       }
       if (name in current && !owned.includes(name)) {
+        // Запись пользователя с тем же именем (круг 12t): та же по смыслу — под учёт (в другой форме — переписывается
+        // формой miksy, чтобы дальше её обновлял sync); другая — остаётся его, своя не пишется, справка с командой замены
         if (sameValue(current[name], value)) { adopt.push(name); own.push(name); remember(name, value); }
-        else if (force) { set[name] = value; own.push(name); remember(name, value); }
-        else actions.push({ kind: "conflict", abs: `${where}.${name}`, why: "ключ уже есть и создан не miksy" });
+        else if (adoptable(owner, current[name], value)) { set[name] = value; own.push(name); remember(name, value); }
+        else if (force || take.has(name)) { set[name] = value; own.push(name); remember(name, value); if (take.has(name)) (result.taken ??= []).push(name); }
+        else userNote({ kind: "differs", file: path, name, agent: owner, ...(origins[name] && { origin: origins[name] }), same: runsSame(current[name], name), cmd: userCmd(target, owner, "take", name), where: `${where}.${name}`, fields: differingFields(current[name], value), ...(sameEntry(owner, current[name], value) && { extra: lostKeys(current[name], value) }) });
         continue;
       }
       own.push(name);
@@ -822,6 +833,15 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     }
     // Сервер пропущен (нет переменных), но записан раньше — остаётся как был и в учёте
     for (const n of owned) if (!(n in data) && keep.has(n) && n in current) { own.push(n); if (recorded[n]) keepOld(n); else remember(n, current[n]); }
+    // Запись пользователя под другим именем повторяет сервер miksy (круг 12t): убрать — только после «да» (--drop)
+    const dropped: string[] = [];
+    if (!result.clean) for (const [y, v] of Object.entries(current)) {
+      if (y in data || owned.includes(y)) continue;
+      const x = dupeOf(owner, v, result.runDefs ?? {}, data);
+      if (!x) continue;
+      if (drop.has(y)) { dropped.push(y); (result.taken ??= []).push(y); }
+      else userNote({ kind: "dupe", file: path, name: y, agent: owner, of: x, ...(origins[x] && { origin: origins[x] }), cmd: userCmd(target, owner, "drop", y) });
+    }
     // Больше не нужен (clean, убран из слоёв): изменённый вручную — не удалять без --force (как файл)
     const remove = owned.filter((n) => !(n in data) && n in current && !keep.has(n)).filter((n) => {
       if (force || !edited(n)) return true;
@@ -830,6 +850,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       actions.push({ kind: "conflict", abs: `${where}.${n}`, why: `сервер ${n} больше не нужен, но изменён ${by} после последнего sync — не удаляю: уберите его сами или sync/clean с --force (бэкап файла будет)` });
       return false;
     });
+    remove.push(...dropped);
     if (Object.keys(next).length) ((result.mergeValues ??= {})[pathKey(path)] ??= {})[JSON.stringify(key)] = next;
     if (Object.keys(set).length || remove.length || adopt.length || !same([...owned].sort(), [...own].sort()))
       actions.push({ kind: "merge", abs: path, key, set, remove, adopt, own, roots, beforeHash: hashes.get(path)! });
@@ -845,7 +866,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   }
 
   // TOML: единственный управляемый MCP-блок, с отдельным учётом для clean.
-  const toml = new Map<string, { abs: string; data: Record<string, unknown>; roots: string[] }>();
+  const toml = new Map<string, { abs: string; data: Record<string, unknown>; roots: string[]; fields: Record<string, { value: string; title: string }> }>();
   // Таблица MCP-серверов агента в его TOML-конфиге (Adapter.mcpTable)
   const mcpTable = ADAPTERS[owner]?.mcpTable;
   const table = mcpTable ?? "";
@@ -858,10 +879,12 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       actions.push({ kind: "conflict", abs: path, why: "путь адаптера выходит за пределы цели — не меняю TOML" });
       continue;
     }
-    toml.set(pathKey(path), { abs: path, data: f.data as Record<string, unknown>, roots: [rootFor(f.base, path)] });
+    toml.set(pathKey(path), { abs: path, data: f.data as Record<string, unknown>, roots: [rootFor(f.base, path)], fields: f.fields ?? {} });
   }
-  for (const path of Object.keys(prev.toml ?? {})) if (!toml.has(path)) toml.set(path, { abs: path, data: {}, roots: mergeRoots });
-  for (const { abs: path, data: wantedData, roots } of toml.values()) {
+  for (const path of Object.keys(prev.toml ?? {})) if (!toml.has(path)) toml.set(path, { abs: path, data: {}, roots: mergeRoots, fields: {} });
+  // Команда, которая перезапишет файл этой цели формой miksy
+  const forceCmd = `miksy sync ${target.scope === "project" ? quoteArg(target.dir) : "--global"} --agent ${owner} --force`;
+  for (const { abs: path, data: wantedData, roots, fields: wantedFields } of toml.values()) {
     let data = wantedData;
     try {
       const outside = escapes(path, ...roots);
@@ -871,15 +894,16 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       const original = existsSync(path) ? readFileSync(path, "utf8") : "";
       let text = original;
       const recorded = prev.toml?.[pathKey(path)];
-      const force_ = `miksy sync --global --agent ${owner} --force`;
       // Блок miksy без учёта (новая машина, учёт забыт; круг 11u): маркеры снимаются, его таблицы — обычные таблицы
       // файла. Все одинаковы со слоем — берутся под учёт молча; иначе — по --force; таблицы не из слоя остаются в файле
-      const unowned = recorded ? null : ownedTomlParts(table, text);
+      let unowned: ReturnType<typeof ownedTomlParts> | null;
+      try { unowned = recorded ? null : ownedTomlParts(table, text); }
+      catch (e) { throw new Error(/не разбирается/.test((e as Error).message) ? `файл не разбирается как TOML — miksy его не меняет; исправьте файл и повторите sync` : (e as Error).message); }
       if (unowned?.block) {
         const stripped = stripMarkers(table, text);
         if (stripped === null) throw new Error("TOML: блок miksy без учёта, и снять его маркеры безопасно нельзя — проверьте файл по бэкапу");
         const alike = Object.entries(unowned.servers).every(([n, v]) => n in data && !differingFields(v, data[n]).length);
-        if (!alike && !force) throw new Error(`TOML: в файле блок miksy, а учёта его на этой машине нет (новая машина или учёт забыт), и он отличается от слоя. Взять его: ${force_} (бэкап файла будет; таблицы блока, которых нет в слое, останутся в файле как есть)`);
+        if (!alike && !force) throw new Error(`TOML: в файле блок miksy, а учёта его на этой машине нет (новая машина или учёт забыт), и он отличается от слоя. Взять его: ${forceCmd} (бэкап файла будет; таблицы блока, которых нет в слое, останутся в файле как есть)`);
         text = stripped;
       }
       const parts = ownedTomlParts(table, text, !!recorded?.definitions);
@@ -896,21 +920,33 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
           actions.push({ kind: "conflict", abs: `${path} ${table}.${n}`, why: "TOML: таблица изменена или удалена вручную (--force перехватит учтённое имя)" });
         }
       }
-      // Таблица с именем из слоя, которую записал не miksy (круг 11u): одинаковая — под учёт молча, отличающаяся —
-      // конфликт, а с --force заменяется определением из слоя (бэкап файла — при записи), как ключ JSON
+      // Таблица с именем сервера miksy, которую записал пользователь (круги 11u, 12t): та же по смыслу — под учёт (пишется
+      // формой miksy); другая — остаётся его, своя не пишется, справка с командой замены (--take; --force — всё сразу)
+      const theirs = new Set<string>();
       for (const n of Object.keys(data)) if (Object.hasOwn(current, n) && !recorded?.names.includes(n)) {
-        const fields = differingFields(current[n], data[n]);
-        if (fields.length && !force) {
-          conflicts.add(n);
-          actions.push({ kind: "conflict", abs: `${path} ${table}.${n}`, why: `TOML: сервер ${n} здесь записал не miksy, и он отличается от слоя (поля: ${fields.join(", ")}). Заменить определением из слоя: ${force_} (бэкап файла будет)` });
+        const differs = differingFields(current[n], data[n]).length > 0 && !adoptable(owner, current[n], data[n]);
+        if (differs && !force && !take.has(n)) {
+          theirs.add(n);
+          userNote({ kind: "differs", file: path, name: n, agent: owner, ...(origins[n] && { origin: origins[n] }), same: runsSame(current[n], n), cmd: userCmd(target, owner, "take", n), where: `${path} ${table}.${n}`, fields: differingFields(current[n], data[n]), ...(sameEntry(owner, current[n], data[n]) && { extra: lostKeys(current[n], data[n]) }) });
           continue;
         }
         try { removeTables(parts.outside, [table, n]); } catch {
           conflicts.add(n);
-          actions.push({ kind: "conflict", abs: `${path} ${table}.${n}`, why: `TOML: сервер ${n} здесь записал не miksy в форме, которую miksy не заменит безопасно (inline-таблица или ${table} = {…}). Перепишите его как таблицу [${table}.${n}] или удалите, затем miksy sync --global` });
+          actions.push({ kind: "conflict", abs: `${path} ${table}.${n}`, why: `TOML: сервер ${n} здесь записал не miksy в форме, которую miksy не заменит безопасно (inline-таблица или ${table} = {…}). Перепишите его как таблицу [${table}.${n}] или удалите, затем повторите sync` });
+          continue;
         }
+        if (differs && take.has(n)) (result.taken ??= []).push(n);
       }
-      data = Object.fromEntries(Object.entries(data).filter(([n]) => !conflicts.has(n)));
+      data = Object.fromEntries(Object.entries(data).filter(([n]) => !conflicts.has(n) && !theirs.has(n)));
+      // Таблица пользователя под другим именем повторяет сервер miksy (круг 12t): убрать — только после «да» (--drop)
+      if (!result.clean) for (const [y, v] of Object.entries(current)) {
+        if (y in wantedData || recorded?.names.includes(y)) continue;
+        const x = dupeOf(owner, v, result.runDefs ?? {}, data);
+        if (!x) continue;
+        if (!drop.has(y)) { userNote({ kind: "dupe", file: path, name: y, agent: owner, of: x, ...(origins[x] && { origin: origins[x] }), cmd: userCmd(target, owner, "drop", y) }); continue; }
+        try { text = removeTables(text, [table, y]); (result.taken ??= []).push(y); }
+        catch { actions.push({ kind: "conflict", abs: `${path} ${table}.${y}`, why: `TOML: таблицу ${y} miksy не уберёт безопасно (inline-таблица) — уберите её сами` }); }
+      }
       // Пропущенный сервер (нет переменных), записанный раньше, остаётся в блоке как был
       // (порядок — как в записанном блоке, иначе блок переписывался бы без изменений по сути)
       const kept = (recorded?.names ?? []).filter((n) => keep.has(n) && !conflicts.has(n) && !(n in data) && Object.hasOwn(current, n));
@@ -921,11 +957,34 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       }
       const replace = [...new Set([...(recorded?.names ?? []), ...Object.keys(data)])].filter((n) => !conflicts.has(n));
       // При конфликте одной таблицы другие продолжают синхронизироваться; конфликтная сохраняет старый хеш.
-      const content = replace.length ? replaceOwnedMcp(table, text, replace, data, !!recorded?.definitions) : text;
+      let content = replace.length ? replaceOwnedMcp(table, text, replace, data, !!recorded?.definitions) : text;
+      // Ключи верхнего уровня miksy в файле пользователя (круг 12t: правила Codex). Нет у пользователя — пишется, в учёт;
+      // свой у пользователя — остаётся, справка (--take заменит); свой miksy изменён вручную — не перезаписывается
+      const nextFields: Record<string, string> = {};
+      const doc = parseToml(content);
+      for (const [k, { value, title }] of Object.entries(wantedFields)) {
+        const mine = recorded?.fields?.[k];
+        const cur = doc[k];
+        if (cur === undefined || (mine && definitionHash(cur) === mine) || cur === value || force || take.has(k)) {
+          if (cur !== value) content = setTopField(content, k, value);
+          if (cur !== undefined && cur !== value && !mine && take.has(k)) (result.taken ??= []).push(k);
+          nextFields[k] = definitionHash(value);
+        } else if (mine) {
+          nextFields[k] = mine;
+          actions.push({ kind: "conflict", abs: `${path} ${k}`, why: `${title} изменены вручную после последнего sync — не перезаписываю: перенесите правку в слои или замените версией miksy — ${userCmd(target, owner, "take", k)}` });
+        } else userNote({ kind: "field", file: path, name: k, agent: owner, title, cmd: userCmd(target, owner, "take", k) });
+      }
+      // Свой ключ больше не нужен (clean, правил не стало) — убрать, если не изменён вручную
+      for (const [k, h] of Object.entries(recorded?.fields ?? {})) {
+        if (k in wantedFields) continue;
+        const cur = parseToml(content)[k];
+        if (cur !== undefined && definitionHash(cur) === h) content = removeTopField(content, k);
+      }
       const names = [...new Set([...Object.keys(data), ...(recorded?.names ?? []).filter((n) => conflicts.has(n))])];
       const nextDefinitions = Object.fromEntries(names.map((n) => [n, conflicts.has(n) ? definitions[n] : definitionHash(data[n])]));
-      if (content !== original || (names.length > 0 && (!recorded?.definitions || !same(recorded.definitions, nextDefinitions))) || (recorded && !names.length))
-        actions.push({ kind: "toml", abs: path, table, content, beforeHash: sha(original), names, definitions: nextDefinitions, written: Object.keys(data), roots });
+      const fieldsChanged = !same(recorded?.fields ?? {}, nextFields);
+      if (content !== original || fieldsChanged || (names.length > 0 && (!recorded?.definitions || !same(recorded.definitions, nextDefinitions))) || (recorded && !names.length && !Object.keys(nextFields).length))
+        actions.push({ kind: "toml", abs: path, table, content, beforeHash: sha(original), names, definitions: nextDefinitions, written: Object.keys(data), roots, ...(Object.keys(nextFields).length && { fields: nextFields }) });
       else if (!conflicts.size) {
         const mode = modeFix(path);
         if (mode !== null) actions.push({ kind: "chmod", abs: path, mode, roots });
@@ -1368,7 +1427,7 @@ export function describe(a: Action): string {
         ...a.remove.map((n) => `      - ${n}`),
         ...a.adopt.map((n) => `      = ${n} (уже совпадает, берём под учёт)`),
       ].join("\n");
-    case "toml": return `  блок TOML            ${a.abs}: ${a.names.join(", ") || "(удалить блок)"}`;
+    case "toml": return `  блок TOML            ${a.abs}: ${[...a.names, ...Object.keys(a.fields ?? {})].join(", ") || "(удалить блок)"}`;
     case "exclude": {
       const dropped = a.dropped?.length ? `строки другой машины без файлов — убрать: ${a.dropped.join(", ")}` : "";
       return `  .git/info/exclude    ${a.abs} [${a.owner}]: ${a.foreignOnly ? dropped : `${a.lines.join(", ") || "(очистить блок)"}${dropped && `; ${dropped}`}`}`;
@@ -1521,8 +1580,8 @@ function applyInto(actions: Action[], state: TargetState, made?: Made): { state:
       parseToml(readFileSync(a.abs, "utf8"));
       noteFile(made, a.abs, existed, {}, {});
       state.toml ??= {};
-      if (a.names.length) state.toml[pathKey(a.abs)] = { hash: sha(splitToml(a.table, a.content).block), names: a.names,
-        definitions: a.definitions ?? Object.fromEntries(a.names.map((n) => [n, definitionHash(parseToml(a.content)[a.table][n])])) };
+      if (a.names.length || a.fields) state.toml[pathKey(a.abs)] = { hash: sha(splitToml(a.table, a.content).block), names: a.names,
+        definitions: a.definitions ?? Object.fromEntries(a.names.map((n) => [n, definitionHash(parseToml(a.content)[a.table][n])])), ...(a.fields && { fields: a.fields }) };
       else delete state.toml[pathKey(a.abs)];
       rememberPath(state, a.abs);
       if (!Object.keys(state.toml).length) delete state.toml;

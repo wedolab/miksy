@@ -47,9 +47,13 @@ describe("sync", () => {
     expect(plan(result({ ctx: { url: "c" } }), target, machine(), state, false)).toEqual([]);
   });
 
-  test("чужой ключ с тем же именем: разный — конфликт, одинаковый — под учёт", () => {
-    const diff = plan(result({ mine: { url: "other" } }), target, machine(), emptyState(), false);
-    expect(diff.some((a) => a.kind === "conflict")).toBe(true);
+  // Круг 12t: разный — не конфликт, а запись пользователя остаётся (справка с командой --take)
+  test("чужой ключ с тем же именем: разный — остаётся, справка; одинаковый — под учёт", () => {
+    const r = result({ mine: { url: "other" } });
+    const diff = plan(r, target, machine(), emptyState(), false);
+    expect(diff.some((a) => a.kind === "conflict")).toBe(false);
+    expect(diff.find((a) => a.kind === "merge")).toBeUndefined();
+    expect(r.userEntries).toEqual([expect.objectContaining({ kind: "differs", name: "mine" })]);
     const same = plan(result({ mine: { url: "m" } }), target, machine(), emptyState(), false);
     expect(same.find((a) => a.kind === "merge")).toMatchObject({ adopt: ["mine"], set: {} });
   });

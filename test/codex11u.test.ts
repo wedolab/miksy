@@ -14,6 +14,7 @@ const HEAD = '# мои настройки\r\nmodel = "x" # комментари�
 const TABLE = `[mcp_servers.tok]\ncommand = "tok-server"\nargs = ["--old"]\n\n[mcp_servers.tok.env]\nTOKEN = "${PLAIN}"\n`;
 const TAIL = '\n[features]\nshell_tool = true\n';
 const FORCE = "miksy sync --global --agent codex --force";
+const TAKE = "miksy sync --global --agent codex --take tok";
 
 function fixture(text: string) {
   const f = cliFixture({ agents: ["codex"] });
@@ -31,18 +32,19 @@ function files(dir: string): string[] {
 }
 
 describe("чужая таблица Codex с именем из слоя (круг 11u)", () => {
-  test("без --force — конфликт с именами отличающихся полей и командой; --force — захват с бэкапом, текст вне блока цел", () => {
+  // Круг 12t: не конфликт — запись пользователя остаётся, справка с именами полей и командой --take; --force — как раньше
+  test("без --force — остаётся, справка с именами отличающихся полей и командой; --force — захват с бэкапом, текст вне блока цел", () => {
     const f = fixture(HEAD + TABLE + TAIL);
     const s = f.run(["sync", "--global", "--yes"]);
-    expectCode(s, 3);
-    expect(s.out).toContain(`mcp_servers.tok: TOML: сервер tok здесь записал не miksy, и он отличается от слоя (поля: args, command, env). Заменить определением из слоя: ${FORCE} (бэкап файла будет)`);
+    expectCode(s, 0);
+    expect(s.out).toContain(`config.toml, он отличается от сервера слоя global (поля: args, command, env) — оставляю ваш; заменить на вариант miksy: ${TAKE}`);
     expect(s.out + s.err).not.toContain(PLAIN);
     expect(readFileSync(f.file, "utf8")).toBe(HEAD + TABLE + TAIL);
 
     // doctor: что сделать — та же команда; файл не повторяется в «Значения секретов в конфигах агентов» («sync заменит»)
     const d = f.run(["doctor"]).out;
     expect(d).toContain(`config.toml mcp_servers.tok: записан не miksy, а в нём открытым текстом значение секрета MYTOK`);
-    expect(d).toContain(`Что сделать: ${FORCE} (файл уйдёт в бэкап, значение секрета в бэкап не попадёт)`);
+    expect(d).toContain(`Что сделать: ${TAKE} (файл уйдёт в бэкап, значение секрета в бэкап не попадёт)`);
     expect(d).toContain("поля: args, command, env");
     expect(d).not.toContain("Значения секретов в конфигах агентов");
     expect(d).not.toContain(PLAIN);

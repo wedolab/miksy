@@ -63,9 +63,10 @@ describe("бэкапы запусков", () => {
     // Сервер miksy до 2а без учёта: литерал в ~/.claude.json, учёта нет (новая машина)
     put(`${f.home}/.claude.json`, JSON.stringify({ projects: { [`${f.ws}/Org/p1`]: { hasTrustDialogAccepted: false, mcpServers: { tok: { type: "stdio", command: "tok-server", args: [], env: { TOKEN: PLAIN } } } } } }));
     const r = f.run(["sync", "--all", "--yes"]);
-    expectCode(r, 3);
+    // Круг 12t: запись пользователя с тем же именем — не конфликт (остаётся), подсказка — sync --take
+    expectCode(r, 0);
     expect(r.out).toContain("значение секрета MYTOK");
-    expect(r.out).toContain("--force");
+    expect(r.out).toContain("--take tok");
     expect(r.out + r.err).not.toContain(PLAIN);
     // Тот же sync записал доверие в этот файл — бэкап есть, значения в нём нет
     const backups = tree(`${f.config}/local/backups`);

@@ -18,7 +18,8 @@ import { applyMoves, findMoves, HOW, type Move } from "./relocate";
 import { moveDecisions, saveMovedDecisions, teamDecisions } from "./trust";
 import { scanTeamMcp, teamItem, teamPicks } from "./teammcp";
 import { commandOn, teamLine } from "./teamrun";
-import type { TeamStatus } from "./adapter";
+import type { TeamDef, TeamStatus, UserEntry } from "./adapter";
+import { expandDef } from "./teamdef";
 import type { Action } from "./apply";
 import type { Below, Layer, Machine, McpServer, Resolved } from "./types";
 import { bridgeEnv, refsIn, SECRET_MARK, type HttpDelivery, type SkippedMcp, substitute } from "./vars";
@@ -391,7 +392,7 @@ export function launcherFor(adapter: Adapter, target: Target, machine: Machine) 
 }
 
 // Серверы команды проекта для агента (круг 12s, src/teammcp.ts): что передаётся (серверы для рендера), что нет и почему
-export function teamMcpFor(adapter: Adapter, t: TargetSpec, cfg: Resolved, machine: Machine): { items: Resolved["mcp"]; status?: TeamStatus } {
+export function teamMcpFor(adapter: Adapter, t: TargetSpec, cfg: Resolved, machine: Machine): { items: Resolved["mcp"]; status?: TeamStatus; defs?: Record<string, TeamDef> } {
   if (t.target.scope !== "project" || !t.target.git) return { items: [] };
   const dir = t.target.dir, rel = t.target.rel;
   const scan = scanTeamMcp(dir);
@@ -404,7 +405,9 @@ export function teamMcpFor(adapter: Adapter, t: TargetSpec, cfg: Resolved, machi
   // Справки «не передаю» — не в result.notes: их, новые с прошлого показа и свёрнутые по агентам и проектам, печатает
   // sync в конце (commands.ts), все — doctor и explain
   const status: TeamStatus = { dir, rel, agent: adapter.id, errors: scan.errors, notes: [...scan.errors.map((why) => ({ name: "", file: "", why })), ...notes], picks: picks.map((p) => ({ name: p.server.name, file: p.server.file, state: p.state, hash: p.server.hash, line: teamLine(p.server), ...(p.why && { why: p.why }), ...(p.layer && { layer: p.layer }) })) };
-  return { items, status };
+  // Определения переданных серверов — что запустит miksy mcp (круг 12t: повтор у пользователя под другим именем)
+  const defs = Object.fromEntries(picks.filter((p) => p.state === "ok" && p.server.def).map((p) => [p.server.name, p.server.def!]));
+  return { items, status, defs };
 }
 
 // Место в дереве, которое есть у двух корней (раздел корня совпадает с папкой другого — treeClashes, и в обоих есть
@@ -467,6 +470,19 @@ export function renderFor(
   const result = adapter.render(cfg, t.target, machine, { ownedFiles, keep: skipped.map((s) => s.name), launch, skipped });
   const skillsSeen = placement && t.target.scope === "project" ? applyPlacement(result, adapter.id, t.target.dir, placement, prev) : undefined;
   if (teamMcp.status) result.team = teamMcp.status;
+  // Что запускают серверы, которые miksy даёт агенту, и откуда они (круг 12t, src/userentries.ts): запись пользователя
+  // под другим именем, которая запускает то же, — повтор. Сервер слоя — после подстановки переменных машины (значения
+  // секретов — ссылками: такой не сравнивается), сервер команды — как в файле команды и со значениями по умолчанию
+  const runDefs: Record<string, TeamDef[]> = {};
+  const origins: Record<string, string> = {};
+  for (const { item, layer } of cfg.mcp) {
+    const def = item.team ? teamMcp.defs?.[item.name] : { ...(item.command !== undefined && { command: item.command }), ...(item.args && { args: item.args }), ...(item.url !== undefined && { url: item.url }) };
+    origins[item.name] = item.team ? `команды (${item.team.source.slice(item.team.dir.length + 1)})` : `слоя ${layer}`;
+    if (!def || JSON.stringify(def).includes(SECRET_MARK)) continue;
+    runDefs[item.name] = item.team ? [def, expandDef(def, {}).def] : [def];
+  }
+  if (Object.keys(runDefs).length) result.runDefs = runDefs;
+  if (Object.keys(origins).length) result.origins = origins;
   // Копии импорта, которые агент больше не получает: командный skill он находит сам (справка вместе с их удалением)
   if (placement && t.target.scope === "project" && prev && cfg.importSkills)
     for (const n of droppedImports(t.target.dir, adapter.id, adapter.title, READERS, Object.keys(prev.files), cfg.skills.map((x) => x.item.name)))
@@ -545,12 +561,15 @@ export function httpEnvWarnings(cfg: Resolved, adapter: Adapter, http = adapter.
 // where — цель для команды: --global или путь проекта. Строки — для sync и doctor; file и names — doctor (круг 11u):
 // эти значения он не повторяет в «Значения секретов в конфигах агентов» — sync без --force их не заменит
 export type LiteralHint = { file: string; names: string[]; text: string };
-export const literalHints = (actions: Action[], secrets: Record<string, string>, where: string, agent: string): string[] =>
-  literalFindings(actions, secrets, where, agent).map((h) => h.text);
-export function literalFindings(actions: Action[], secrets: Record<string, string>, where: string, agent: string): LiteralHint[] {
+export const literalHints = (actions: Action[], secrets: Record<string, string>, where: string, agent: string, entries: UserEntry[] = []): string[] =>
+  literalFindings(actions, secrets, where, agent, entries).map((h) => h.text);
+// entries — записи пользователя с тем же именем, что у сервера miksy (круг 12t: не конфликт, а «оставляю ваш»): со значением
+// секрета это, скорее всего, сервер старой версии miksy — подсказка та же, команда — sync --take <имя>
+export function literalFindings(actions: Action[], secrets: Record<string, string>, where: string, agent: string, entries: UserEntry[] = []): LiteralHint[] {
   const values = Object.entries(secrets).filter(([, v]) => v.length >= 8);
   const out: LiteralHint[] = [];
-  for (const a of values.length ? actions : []) {
+  const theirs = entries.filter((e) => e.kind === "differs" && e.where).map((e) => ({ kind: "conflict" as const, abs: e.where!, why: "записал не miksy", take: e.cmd }));
+  for (const a of values.length ? [...actions, ...theirs] : []) {
     if (a.kind !== "conflict" || !/создан не miksy|записал не miksy|блок miksy, а учёта/.test(a.why)) continue;
     const merge = a.abs.match(/^(.*?) (\[".*"\])\.(.+)$/);
     // Таблица TOML агента (Adapter.mcpTable): «<файл> <таблица>.<имя>»
@@ -566,7 +585,8 @@ export function literalFindings(actions: Action[], secrets: Record<string, strin
     if (!names.length) continue;
     // Свой файл проекта при захвате ещё и копируется как был в originals/ (для clean) — со значением (круг 11u)
     const whole = !merge && !toml && where !== "--global";
-    const fix = `miksy sync ${where === "--global" ? where : quoteArg(where)} --agent ${agent} --force (файл уйдёт в бэкап, значение секрета в бэкап не попадёт${whole ? "; но точная копия файла, как он был, — со значением — останется в local/backups/originals: по ней miksy clean вернёт файл; доступ к ней только у вас" : ""})`;
+    const take = "take" in a ? a.take : null;
+    const fix = `${take ?? `miksy sync ${where === "--global" ? where : quoteArg(where)} --agent ${agent} --force`} (файл уйдёт в бэкап, значение секрета в бэкап не попадёт${whole && !take ? "; но точная копия файла, как он был, — со значением — останется в local/backups/originals: по ней miksy clean вернёт файл; доступ к ней только у вас" : ""})`;
     out.push({ file: merge?.[1] ?? toml?.[1] ?? a.abs, names, text: `${a.abs}: записан не miksy, а в нём открытым текстом значение секрета ${names.join(", ")} — похоже, его записала старая версия miksy на машине без учёта (новая машина или конфигурация без local/state/manifest.json). Ничего не потеряется: значение уже лежит в local/secrets.env, а miksy запишет сервер, который берёт его оттуда при запуске. Что сделать: ${fix}` });
   }
   return out;

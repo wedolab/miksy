@@ -1,7 +1,8 @@
 // miksy doctor — что разошлось между слоями и тем, что лежит на диске. Только чтение.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Adapter, TeamStatus } from "./adapter";
+import type { Adapter, TeamStatus, UserEntry } from "./adapter";
+import { userText } from "./userentries";
 import { projectNotes, teamNotesLine, teamSummary } from "./teammcp";
 import { type Action, plan, verifyMerges } from "./apply";
 import { allLayerMcp, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, secretsProblems, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, type WalkCut } from "./load";
@@ -102,6 +103,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const pendingTrust: PendingTrust[] = []; // нужно решение пользователя (исполняемые настройки агента)
   const declined: PendingTrust[] = []; // пользователь отказал в доверии (miksy trust)
   const teamBy = new Map<string, TeamStatus[]>(); // серверы команды по проекту (круг 12s)
+  const userEntries = new Map<string, UserEntry>(); // записи пользователя в файлах агентов (круг 12t)
   const literals: Finding[] = []; // значение секрета в настройке, записанной не miksy (конфликт)
   const emptySecrets: Finding[] = []; // секрет, который использует сервер, пустой
   // План размещения skills проекта — как у sync (src/placement.ts), один на цель
@@ -128,6 +130,8 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
         // Для доверия — с отметкой «доверие ставил miksy» после clean (как у sync)
         const before = trustState(manifest, id) ?? emptyState();
         actions = plan(rendered.result, t.target, machine, before, false, adapter.id, otherOwners(manifest, id), trustMark(manifest, id));
+        // Записи пользователя в файлах агентов, которые miksy не меняет (круг 12t)
+        for (const e of rendered.result.userEntries ?? []) userEntries.set(JSON.stringify(e), e);
         for (const detail of trustPlan(rendered.result, t.target, machine, before, actions, adapter.id, undefined, undefined, trustMark(manifest, id)).missing) trust.push({ ...where, detail });
         const p = rendered.result.trustPending;
         if (p) (p.declined ? declined : pendingTrust).push(p);
@@ -136,7 +140,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
           const k = fold(pathKey(rendered.result.team.dir));
           if (!(teamBy.get(k) ?? []).some((s) => s.agent === adapter.id)) teamBy.set(k, [...(teamBy.get(k) ?? []), rendered.result.team]);
         }
-        for (const h of literalFindings(actions, secrets, t.target.scope === "global" ? "--global" : t.target.dir, adapter.id)) {
+        for (const h of literalFindings(actions, secrets, t.target.scope === "global" ? "--global" : t.target.dir, adapter.id, rendered.result.userEntries)) {
           literals.push({ ...where, detail: h.text });
           for (const n of h.names) explained.add(`${pathKey(h.file)}|${n}`);
         }
@@ -403,7 +407,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const values = [...valueFiles].map(([file, names]) => [file, [...names].filter((n) => !explained.has(`${pathKey(file)}|${n}`)).sort()] as const)
     .filter(([, names]) => names.length).map(([file, names]) => ({ agent: "—", target: file, detail: `значения ${names.join(", ")}` }));
   section("Значения секретов в конфигах агентов", "miksy sync заменит серверы на обёртки (записанные keep-ом остаются, пока секрет не задан)", values);
-  section("Значение секрета в настройке, записанной не miksy", "sync её не трогает (конфликт), и значение лежит в конфиге агента открытым текстом. Что сделать — в конце каждой строки", literals);
+  section("Значение секрета в настройке, записанной не miksy", "sync её не трогает, и значение лежит в конфиге агента открытым текстом. Что сделать — в конце каждой строки", literals);
   section("Файлы секретов", "local/secrets/<ИМЯ>: нужны записанным конфигам", secretProblems);
   section("Файлы skills не доставлены", "ссылка ведёт за пределы слоёв конфигурации, никуда или на файл секретов вне skill; положите в skill сам файл (папку) или уберите ссылку", skillLinks);
   section("Секрет нельзя доставить", "сервер пропущен; исправьте значение в local/secrets.env или определение в слое", undeliverable);
@@ -533,6 +537,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   }
   if (secretFiles.info.length) info.push(`Файлы секретов (${secretFiles.info.length}):`, ...secretFiles.info.map((l) => "  " + l));
   // Серверы команды, которые не передаются (справки «не передаю»): строка на проект
+  if (userEntries.size) info.push(`Ваши записи в файлах агентов — miksy их не меняет (${userEntries.size}):`, ...[...userEntries.values()].map((e) => "  " + userText(e)));
   const teamNotes = [...teamBy.values()].map((list) => ({ rel: list[0]!.rel || list[0]!.dir, notes: projectNotes(list) })).filter((x) => x.notes.length);
   if (teamNotes.length) info.push(`Серверы команды, которые не передаются другим агентам (${teamNotes.length}) — по проекту подробно: miksy explain <проект>:`, ...teamNotes.map((x) => "  " + teamNotesLine(x.rel, x.notes)));
   const teamNo = teamSum.flatMap((s) => s.declined);

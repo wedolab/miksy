@@ -341,11 +341,13 @@ describe("B.7: root remove недоступного корня --dry-run — п�
 });
 
 describe("B.8: оригинал файла пользователя после «забыть» (рецензия 6w, п. 8; A.5)", () => {
-  test("свой .codex/config.toml пользователя, заменённый miksy (--force): «забыто» говорит, где копия; после возвращения диска sync → clean удаляет файл, копия остаётся в originals/", () => {
-    const f = rootsFixture(["codex"]);
+  // Круг 12t: ручной .codex/config.toml miksy больше не заменяет (объединяет) — файл пользователя, который miksy заменяет
+  // целиком, — правила в каталоге плагина Antigravity
+  test("свой файл пользователя в каталоге плагина, заменённый miksy (--force): «забыто» говорит, где копия; после возвращения диска sync → clean удаляет файл, копия остаётся в originals/", () => {
+    const f = rootsFixture(["antigravity"]);
     const app = `${f.archive}/Acme/app`;
     const mine = "model = \"my-model\"\n";
-    put(`${app}/.codex/config.toml`, mine);
+    put(`${app}/.agents/plugins/miksy/rules/AGENTS.md`, mine);
     expectCode(f.run(["sync", "--all", "--yes"]), 3);
     expectCode(f.run(["sync", app, "--force"]), 0);
     const forgot = forgetAway(f, f.archive, app);
@@ -354,19 +356,19 @@ describe("B.8: оригинал файла пользователя после �
     expect(s.out).toContain("файл miksy, которого не было в учёте");
     expectCode(f.run(["clean", app]), 0);
     const originals = (dir: string): string[] => existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? originals(`${dir}/${e.name}`) : [`${dir}/${e.name}`]) : [];
-    const kept = originals(`${f.config}/local/backups/originals`).filter((p) => p.endsWith(".codex/config.toml") && read(p) === mine);
-    expect({ after: existsSync(`${app}/.codex/config.toml`), copyInOriginals: kept.length > 0 }).toEqual({ after: false, copyInOriginals: true });
+    const kept = originals(`${f.config}/local/backups/originals`).filter((p) => p.endsWith("rules/AGENTS.md") && read(p) === mine);
+    expect({ after: existsSync(`${app}/.agents/plugins/miksy/rules/AGENTS.md`), copyInOriginals: kept.length > 0 }).toEqual({ after: false, copyInOriginals: true });
   }, 120000);
 
   test("без оригиналов — о копиях не говорит; --dry-run — «останутся»", () => {
-    const f = rootsFixture(["codex"]);
+    const f = rootsFixture(["antigravity"]);
     const app = `${f.archive}/Acme/app`;
-    put(`${app}/.codex/config.toml`, "model = \"m\"\n");
+    put(`${app}/.agents/plugins/miksy/rules/AGENTS.md`, "model = \"m\"\n");
     expectCode(f.run(["sync", "--all", "--yes"]), 3);
     expectCode(f.run(["sync", app, "--force"]), 0);
     unplug(f.archive);
     expect(f.run(["clean", app, "--forget", "--dry-run"]).out).toContain("Копии ваших прежних файлов (1), которые miksy когда-то заменил, останутся в");
-    const other = rootsFixture(["codex"]);
+    const other = rootsFixture(["antigravity"]);
     const app2 = `${other.archive}/Acme/app`;
     expectCode(other.run(["sync", "--all", "--yes"]), 0);
     unplug(other.archive);

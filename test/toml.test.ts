@@ -63,7 +63,8 @@ describe("TOML block", () => {
   });
 
   // Круг 11u: чужая таблица с именем из слоя — как ключ JSON: одинаковая берётся молча, отличающаяся — по --force
-  test("external name: identical — taken silently; different — conflict with field names, --force replaces it", () => {
+  // Круг 12t: отличающаяся — не конфликт: остаётся пользователя, справка с командой --take; --force по-прежнему заменяет
+  test("external name: identical — taken silently; different — kept with a note (--take), --force replaces it", () => {
     const head = 'model = "x" # keep\n';
     const { path, machine } = fixture(`${head}[mcp_servers.same]\ncommand="bin"\n\n[mcp_servers.other]\ncommand = "keep"\nenv = { K = "v" }\n`);
     const { state } = apply(plan(result({ same: { command: "bin" } }), target, machine, emptyState(), false), emptyState());
@@ -73,11 +74,12 @@ describe("TOML block", () => {
 
     const f2 = fixture(`${head}[mcp_servers.tok]\ncommand = "old"\nargs = ["-x"]\n\n[mcp_servers.tok.env]\nTOKEN = "value-12345678"\n`);
     const layer = result({ tok: { command: "wrapper" } });
-    const conflict = plan(layer, target, f2.machine, emptyState(), false);
-    expect(conflict).toEqual([expect.objectContaining({ kind: "conflict", why: expect.stringContaining("поля: args, command, env)") })]);
-    expect(conflict[0].kind === "conflict" && conflict[0].why).toContain("miksy sync --global --agent codex --force");
-    expect(JSON.stringify(conflict)).not.toContain("value-12345678");
-    apply(conflict, emptyState());
+    const kept = plan(layer, target, f2.machine, emptyState(), false);
+    expect(kept.filter((a) => a.kind === "conflict")).toEqual([]);
+    expect(layer.userEntries).toEqual([expect.objectContaining({ kind: "differs", name: "tok", cmd: "miksy sync --global --agent codex --take tok" })]);
+    expect(JSON.stringify(layer.userEntries)).not.toContain("value-12345678");
+    apply(kept, emptyState());
+    expect(readFileSync(f2.path, "utf8")).toContain("value-12345678");
     const { state: forced } = apply(plan(layer, target, f2.machine, emptyState(), true), emptyState());
     const text = readFileSync(f2.path, "utf8");
     expect(text.startsWith(head)).toBe(true);

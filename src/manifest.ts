@@ -20,7 +20,8 @@ export interface TargetState {
   // конфликт. Нет отпечатка (учёт до 12k) — как раньше, первый sync его запишет. Отдельным полем: прежние версии его не знают
   mergeValues?: Record<string, Record<string, Record<string, string>>>;
   exclude: Record<string, string[]>; // .git/info/exclude → наши строки
-  toml?: Record<string, { hash: string; names: string[]; definitions?: Record<string, string> }>; // MCP по именам и семантическим хешам
+  // fields — ключи верхнего уровня miksy в файле пользователя (круг 12t: правила Codex) → хеш записанного значения
+  toml?: Record<string, { hash: string; names: string[]; definitions?: Record<string, string>; fields?: Record<string, string> }>; // MCP по именам и семантическим хешам
   blocks?: Record<string, string>; // общий markdown → хеш нашего блока
   originals?: Record<string, { path: string; hash: string; restoreBlock?: boolean }>; // неротируемая первая копия чужого файла
   trust?: Record<string, TrustRecord>; // JSON([файл, ...ключ]) → только добавленное miksy доверие
@@ -187,6 +188,7 @@ function validState(state: unknown): state is TargetState {
   if (state.blocks !== undefined && (!record(state.blocks) || !Object.values(state.blocks).every((v) => typeof v === "string"))) return false;
   if (state.originals !== undefined && (!record(state.originals) || !Object.values(state.originals).every((v) => record(v) && typeof v.path === "string" && typeof v.hash === "string"))) return false;
   for (const t of Object.values(state.toml ?? {})) if (t.definitions !== undefined && (!record(t.definitions) || !Object.values(t.definitions).every((v) => typeof v === "string"))) return false;
+  for (const t of Object.values(state.toml ?? {})) if (t.fields !== undefined && (!record(t.fields) || !Object.values(t.fields).every((v) => typeof v === "string"))) return false;
   if (state.trust !== undefined && (!record(state.trust) || !Object.entries(state.trust).every(([id, v]) => names(JSON.parse(id)) && record(v) && ["json", "toml"].includes(v.format) && names(v.key) && [true, "trusted"].includes(v.value) && [undefined, false].includes(v.previous)))) return false;
   return true;
 }

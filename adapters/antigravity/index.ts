@@ -4,6 +4,7 @@ import type { Adapter, RenderedFile } from "../../src/adapter";
 import { deliver, type Launcher, nativeServers } from "../../src/launch";
 import { skillFileFlags, skillFiles } from "../../src/skillfiles";
 import type { McpServer } from "../../src/types";
+import { entryDef } from "./teammcp";
 import { currentGlobal, currentProject, strictJson } from "./current";
 import { keepOwn, slash } from "../../src/paths";
 
@@ -62,6 +63,7 @@ export const antigravity: Adapter = {
   skillNames: "any",
   homeConfig: [".gemini/GEMINI.md", ".gemini/config", ".gemini/antigravity-ide/mcp_config.json", ".gemini/antigravity-cli/mcp_config.json"],
   nativeMcp,
+  entryDef,
   httpSecrets: "bridge",
   projectMcp: "portable",
 

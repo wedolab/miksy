@@ -9,9 +9,10 @@ import { masked, serverLine, shown, unreadable } from "../../src/trust";
 
 // Командный .codex/config.toml: доверие загружает его целиком — серверы, notify и остальные настройки;
 // отпечаток — весь разобранный документ
-function codexConfig(file: string, rel: string): Inspected {
+// skip — убрать из документа своё (записи miksy в файле пользователя, круг 12t)
+function codexConfig(file: string, rel: string, skip: (doc: any) => any = (d) => d): Inspected {
   let doc: any;
-  try { doc = parseToml(readFileSync(file, "utf8")); }
+  try { doc = skip(parseToml(readFileSync(file, "utf8"))); }
   catch { return unreadable(file, rel); }
   const out = [`${rel}: конфиг Codex не от miksy — доверие загрузит его целиком`];
   for (const [n, d] of Object.entries<any>(doc.mcp_servers ?? {})) out.push(serverLine(rel, n, d));

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Adapter, RenderedFile } from "../../src/adapter";
 import { deliver, type Launcher, nativeServers } from "../../src/launch";
@@ -7,14 +7,14 @@ import type { McpServer } from "../../src/types";
 import { gitStatusOf } from "../../src/sync";
 import { mcpTables, parseToml, tomlValue } from "../../src/toml";
 import { currentGlobal, currentProject, instructionFile, readConfig } from "./current";
-import { keepOwn } from "../../src/paths";
+import { keepOwn, pathKey } from "../../src/paths";
 import { homePath, shownPath } from "../../src/agentdirs";
 import { teamCollection } from "../../src/git";
 import { shimPath, shimState } from "../../src/shim";
 import { splitInstructions } from "../../src/instructions";
 import { adoptCodexTable } from "./adopt";
 import { codexTrust } from "./trust";
-import { readCodexToml } from "./teammcp";
+import { entryDef, readCodexToml } from "./teammcp";
 
 export const HEADER = (layers: string[]) =>
   `<!-- Сгенерировано miksy (слои: ${layers.join(" → ")}). Не править вручную — изменения вносить в конфигурацию miksy (слои). -->`;
@@ -80,6 +80,7 @@ export const codex: Adapter = {
   // Командный .codex/config.toml (круг 12s): Codex читает его сам (при доверии проекту) — серверы из него получают
   // остальные агенты, сам Codex от miksy — ничего
   teamMcp: { files: [".codex/config.toml"], read: readCodexToml },
+  entryDef,
   httpSecrets: "helper",
   projectMcp: "portable",
   knownDirs: (machine) => Object.keys(readConfig(homePath(machine, "codex", ".codex/config.toml")).projects ?? {}),
@@ -153,6 +154,12 @@ export const codex: Adapter = {
         warnings.push(`${tracked} — инструкции и MCP codex не записаны`);
       } else if (tracked) {
         warnings.push(`${path} отслеживается git проекта — это файл команды; инструкции и MCP codex не записаны`);
+      } else if (handMade(target.dir, path, ctx?.ownedFiles ?? [])) {
+        // Файл сделан вручную (не miksy, не в git; круг 12t): серверы — таблицами по имени, правила — ключом
+        // developer_instructions, если его там нет (свой у пользователя — остаётся, справка); остальное не трогается
+        files.push({ base: "project", path, mode: "merge", format: "toml", key: [MCP_TABLE], data: servers,
+          ...(body && { fields: { developer_instructions: { value: body, title: "инструкции Codex (developer_instructions)" } } }) });
+        scripts();
       } else {
         const content = `# Сгенерировано miksy. Не править вручную — изменения вносить в конфигурацию miksy (слои).\n`
           + (body ? `developer_instructions = ${tomlValue(body)}\n\n` : "") + mcpTables(MCP_TABLE, servers);
@@ -164,3 +171,11 @@ export const codex: Adapter = {
     return { files, warnings, ...(advice.length && { advice }) };
   },
 };
+
+// .codex/config.toml проекта сделан вручную (круг 12t): есть, не в учёте miksy и без шапки miksy (файл miksy без учёта —
+// после «забыть» — узнаёт ядро, как раньше)
+function handMade(dir: string, path: string, owned: string[]): boolean {
+  const abs = join(dir, path);
+  if (!existsSync(abs) || owned.some((f) => pathKey(f) === pathKey(abs))) return false;
+  try { return !readFileSync(abs, "utf8").replace(/^﻿/, "").startsWith("# Сгенерировано miksy"); } catch { return false; }
+}

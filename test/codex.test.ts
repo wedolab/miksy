@@ -104,9 +104,12 @@ describe("codex", () => {
     expect(skipped.files.some((f) => f.path === ".codex/config.toml")).toBe(false);
     expect(skipped.warnings.join("\n")).toContain("отслеживается git");
     expectCode(Bun.spawnSync(["git", "-C", project, "rm", "--cached", "--", ".codex/config.toml"]), 0);
-    const wanted = codex.render(cfg, target, machine);
-    expect(plan(wanted, target, machine, emptyState(), false).some((a) => a.kind === "conflict")).toBe(true);
+    // Круг 12t: файл пользователя (не в git, не miksy) — слияние: его developer_instructions остаются, справка с --take
+    const merged = codex.render(cfg, target, machine);
+    expect(plan(merged, target, machine, emptyState(), false, "codex").some((a) => a.kind === "conflict")).toBe(false);
+    expect(merged.userEntries).toEqual([expect.objectContaining({ kind: "field", name: "developer_instructions" })]);
     rmSync(path);
+    const wanted = codex.render(cfg, target, machine);
     const { state } = apply(plan(wanted, target, machine, emptyState(), false), emptyState());
     expect(Bun.TOML.parse(readFileSync(path, "utf8")).developer_instructions).toBe("# A");
     expect(readFileSync(join(project, ".git/info/exclude"), "utf8")).toContain("/.codex/config.toml");

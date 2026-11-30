@@ -212,3 +212,9 @@ MCP и skills проверяются по init-событию `claude -p --outpu
   `{ "type": "stdio", "command": "miksy", "args": ["mcp", "claude", "<место>", "<сервер>"] }`.
 - Вживую (2.1.319 Windows, 2.1.310 macOS; `claude mcp list`, папка настроек — песочница): серверы из `.opencode/opencode.json` и
   `.codex/config.toml` команды — «✔ Connected» (`miksy` без пути находится по PATH).
+
+## Файл настроек, сделанный вручную (круг 12t)
+
+- Серверы в `~/.claude.json` (user scope и local scope проекта), которые завёл пользователь (`claude mcp add`): то же
+  по смыслу (порядок ключей, форма записи) — miksy берёт себе; другое под тем же именем — остаётся пользователя
+  (справка и `--take`); повтор сервера miksy под другим именем — справка и `--drop`. Запись в общей форме — `entryDef`.

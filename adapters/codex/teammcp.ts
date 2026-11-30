@@ -38,3 +38,7 @@ export function readCodexToml(text: string): TeamRead {
   if (!isObj(servers)) throw new Error("mcp_servers — не таблица");
   return Object.fromEntries(Object.entries(servers).map(([n, d]) => [n, one(d)]));
 }
+
+// Запись сервера в конфиге агента в общей форму (круг 12t: совпадение по смыслу, повтор под другим именем); null —
+// запись не разобрать
+export const entryDef = (d: unknown): TeamDef | null => { const r = one(d); return "why" in r ? null : r; };

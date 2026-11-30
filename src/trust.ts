@@ -102,9 +102,11 @@ export const serverLine = (rel: string, n: string, d: unknown) => `${rel}: MCP $
 // (DIALOG) — его: их нет в вопросе о доверии, и доверию они не мешают (dialogOwn)
 // written — файлы, которые этот же план записывает (--force поверх правки): после записи они его, и вопроса о
 // содержимом, которого уже не будет, нет (рецензия 6z, п. 3)
-export type OwnFiles = { files?: Record<string, string>; approvals?: string[]; dialog?: boolean; written?: string[] };
+// toml — записи miksy в TOML-файле пользователя (круг 12t: ручной .codex/config.toml проекта): в отпечаток не входят
+export type OwnFiles = { files?: Record<string, string>; approvals?: string[]; dialog?: boolean; written?: string[]; toml?: TargetState["toml"] };
 export const ownFiles = (prev: TargetState, dir: string, dialog = false): OwnFiles => ({
   files: prev.files,
+  ...(prev.toml && { toml: prev.toml }),
   approvals: ownApprovals(prev, dir),
   dialog,
 });
@@ -251,7 +253,15 @@ export function executableSettings(dir: string, git: boolean, agent: TrustAgent,
         continue;
       }
     }
-    const r = c.read(abs, c.rel);
+    // Файл пользователя, куда miksy дописал свои записи (круг 12t): свои — по учёту — не в показе и не в отпечатке
+    const mine = own.toml?.[pathKey(abs)];
+    const table = ADAPTERS[agent]?.mcpTable;
+    const r = mine ? c.read(abs, c.rel, (doc) => {
+      if (table && doc[table]) for (const n of mine.names) delete doc[table][n];
+      if (table && doc[table] && !Object.keys(doc[table]).length) delete doc[table];
+      for (const k of Object.keys(mine.fields ?? {})) delete doc[k];
+      return doc;
+    }) : c.read(abs, c.rel);
     if (r) found.push([c.rel, r.data]);
     show(r);
   }
@@ -438,7 +448,10 @@ export function trustPlan(result: RenderResult, target: Target, machine: Machine
     // trust: true или «да» пользователя доверию Claude здесь (решения грузятся, только когда есть что решать)
     const ownDialog = !!spec.dialog && (trustedByMiksy(prev, mark) || fromLayer?.item === true);
     const judge = (approvals: string[]) => {
-      const st = { ...prev, files: { ...prev.files, ...known }, approvals: { ...prev.approvals, ...(appr && approvals.length > 0 && { [pathKey(local)]: approvals }) } };
+      // Записи miksy, которые этот же план пишет в TOML-файл пользователя (круг 12t), — уже свои: иначе вопрос о доверии
+      // показал бы их, а следующий sync (с ними в учёте) спросил бы снова
+      const planned = Object.fromEntries(actions.flatMap((x) => (x.kind === "toml" ? [[pathKey(x.abs), { hash: "", names: x.names, ...(x.fields && { fields: x.fields }) }]] : [])));
+      const st = { ...prev, files: { ...prev.files, ...known }, toml: { ...prev.toml, ...planned }, approvals: { ...prev.approvals, ...(appr && approvals.length > 0 && { [pathKey(local)]: approvals }) } };
       const see = (dialog: boolean) => (clean || off ? null : executableSettings(target.dir, !!target.git, a, { ...ownFiles(st, target.dir, dialog), written }));
       let exec = see(ownDialog);
       const decisions = exec ? decisionsHere(loadDecisions()[pathKey(target.dir)], target.dir, isReplaced(prev)) : undefined;

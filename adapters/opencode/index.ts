@@ -8,7 +8,7 @@ import { serverSecrets } from "../../src/vars";
 import { configsOf, currentGlobal, currentProject } from "./current";
 import { miksyOpencodeJson } from "./mark";
 import { opencodeMajor } from "./version";
-import { readOpencodeConfig } from "./teammcp";
+import { entryDef, readOpencodeConfig } from "./teammcp";
 import { teamCollection } from "../../src/git";
 import { miksyExcludeLines } from "../../src/apply";
 
@@ -75,6 +75,7 @@ export const opencode: Adapter = {
   nativeMcp,
   // Командные конфиги opencode в проекте (круг 12s): opencode читает их сам — серверы передаются остальным агентам
   teamMcp: { files: ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"], read: readOpencodeConfig },
+  entryDef,
   // Проверено вживую (2.0.32, фаза 2в): opencode.json и каталоги skills всех родительских каталогов
   // сливаются и в git-проекте (одноимённое — ближний); относительный instructions (.opencode/miksy.md)
   // читается только из каталога сессии — правила наследованием не приходят, нужна полная цепочка

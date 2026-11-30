@@ -272,3 +272,53 @@ export function replaceOwnedMcp(table: string, text: string, names: string[], da
   for (const name of names) outside = removeTables(outside, [table, name]);
   return replaceTomlBlock(table, splitToml(table, outside), data);
 }
+
+// Ключ верхнего уровня (круг 12t: поле агента в файле пользователя, например правила): по TOML такие ключи стоят до
+// первой таблицы. Строка ключа — вне строковых значений; итог сверяется разбором (меняется только этот ключ)
+function topFieldSpan(text: string, key: string): { start: number; end: number } | null {
+  const first = tableSections(text)[0]?.start ?? text.length;
+  const starts = lineStarts(text);
+  const rx = new RegExp(`^[ \\t]*(?:${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|"${key}"|'${key}')[ \\t]*=`);
+  const hits = starts.filter((s) => s < first && rx.test(text.slice(s, s + key.length + 64)));
+  if (hits.length !== 1) return null;
+  // Значение может занимать несколько строк ("""…"""): конец — следующее начало строки вне строк значений
+  return { start: hits[0], end: starts.find((s) => s > hits[0]) ?? text.length };
+}
+const deepEqualDoc = (a: unknown, b: unknown) => isDeepStrictEqual(a, b);
+
+// Поставить ключ верхнего уровня: есть — заменить на месте, нет — перед первой таблицей (или в конец файла)
+export function setTopField(text: string, key: string, value: unknown): string {
+  const doc = parseToml(text);
+  const line = `${key} = ${tomlValue(value)}\n`;
+  let out: string;
+  if (Object.hasOwn(doc, key)) {
+    const span = topFieldSpan(text, key);
+    if (!span) throw new Error(`TOML: ключ ${key} не найден однозначно — не меняю`);
+    out = text.slice(0, span.start) + line + text.slice(span.end);
+  } else {
+    const first = tableSections(text)[0]?.start;
+    out = first !== undefined ? text.slice(0, first) + line + "\n" + text.slice(first)
+      : text + (text && !text.endsWith("\n") ? "\n" : "") + line;
+  }
+  if (!deepEqualDoc(parseToml(out), { ...doc, [key]: value })) throw new Error(`TOML: ключ ${key} не удалось записать безопасно — не меняю`);
+  return out;
+}
+
+// Убрать ключ верхнего уровня (и пустую строку, которую добавила его запись перед таблицей)
+export function removeTopField(text: string, key: string): string {
+  const doc = parseToml(text);
+  if (!Object.hasOwn(doc, key)) return text;
+  const span = topFieldSpan(text, key);
+  if (!span) throw new Error(`TOML: ключ ${key} не найден однозначно — не меняю`);
+  let end = span.end;
+  if (text.slice(end, end + 1) === "\n") end += 1;
+  else if (text.slice(end, end + 2) === "\r\n") end += 2;
+  let out = text.slice(0, span.start) + text.slice(end);
+  const expected = { ...doc };
+  delete expected[key];
+  if (!deepEqualDoc(parseToml(out), expected)) {
+    out = text.slice(0, span.start) + text.slice(span.end);
+    if (!deepEqualDoc(parseToml(out), expected)) throw new Error(`TOML: ключ ${key} не удалось убрать безопасно — не меняю`);
+  }
+  return out;
+}
