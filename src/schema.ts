@@ -172,6 +172,7 @@ export const LAYER_FORM = (): Field => ({ want: "", shape: { t: "obj", keys: {
   description: { shape: { t: "scalar" }, want: "строка (описание слоя; агентам не пишется)", soft: true },
   exclude: { shape: { t: "list", of: { t: "str", re: /^(mcp|skill|instructions)\..+/ } }, want: "список: mcp.<имя>, skill.<имя>, instructions.<файл>", example: "exclude: [mcp.linear, skill.deploy]" },
   import_skills: { shape: { t: "either", of: [{ t: "enum", of: ["auto", "all", false] }, { t: "list", of: { t: "str" } }] }, want: "auto, all, false или список имён", example: "import_skills: auto" },
+  import_mcp: { shape: { t: "either", of: [{ t: "enum", of: ["all", false] }, { t: "list", of: { t: "str" } }] }, want: "all, false или список имён серверов команды", example: "import_mcp: all" },
   trust: trustField(),
   target: { shape: { t: "bool" }, want: "true или false (цель-группа)", example: "target: true" },
   skill_secrets: { shape: { t: "list", of: { t: "str", re: NAME } }, want: "список имён секретов из local/secrets.env", example: "skill_secrets: [ACME_TOKEN]" },

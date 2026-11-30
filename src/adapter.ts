@@ -62,7 +62,15 @@ export interface RenderResult {
   // Отпечатки значений своих имён слияний после этого плана (TargetState.mergeValues; круг 12k) — заполняет plan,
   // в учёт их пишет sync/clean: после записи, а без изменений — тихо
   mergeValues?: Record<string, Record<string, Record<string, string>>>;
+  // Серверы команды проекта для этого агента (круг 12s, src/teammcp.ts) — заполняет ядро: решения, doctor, explain
+  team?: TeamStatus;
 }
+
+// Серверы команды проекта для агента: state — TeamState (src/teammcp.ts); line — что выполнится (без значений env и
+// заголовков); errors — командные файлы, которые не разбираются
+// layer — передаётся по import_mcp слоя (решение пользователя не нужно)
+// notes — справки «не передаю» (сервер, файл, причина): sync показывает новые, doctor — все
+export type TeamStatus = { dir: string; rel: string; agent: string; errors: string[]; notes: { name: string; file: string; why: string }[]; picks: { name: string; file: string; state: string; hash: string; line: string; why?: string; layer?: string }[] };
 
 // Что агент видит сейчас из ручных конфигов — для сравнения при миграции
 export interface CurrentState {
@@ -96,6 +104,10 @@ export interface Adapter {
   // агент видит сам (src/teamskills.ts) и какую копию skill от miksy он уже видит (src/placement.ts)
   skillsDeep?: string[];
   skillNames?: "any";
+  // Командные файлы MCP-серверов, которые агент читает сам (круг 12s): files — относительно проекта, по порядку
+  // важности; read — разбор (файл не разбирается — исключение). Серверы из них miksy передаёт агентам, которые этот
+  // файл не читают (src/teammcp.ts); сам агент из чужих командных файлов получает только имена, которых нет в его файлах
+  teamMcp?: { files: string[]; read(text: string, file: string): TeamRead };
   // MCP, которые агент заводит сам для своей работы (не пользовательские) — doctor их не показывает
   internalMcp?: string[];
   // Каталоги, где агент уже работал (кандидаты в проекты помимо git-репо)
@@ -184,6 +196,13 @@ export interface RestoreHome {
   added(items: HomeItem[], m?: HomeMerge): string; // строка итога: что дописано
   failed(error: string): string; // строка итога: что не перенесено
 }
+
+// Сервер командного файла в общей форме (круг 12s; src/teammcp.ts). Строки — со ссылками ${ИМЯ} и ${ИМЯ:-значение}
+// (правила Claude): их раскрывает miksy mcp при запуске из окружения, которое агент дал серверу. pass — переменные,
+// которые сервер получает из окружения как есть (Codex: env_vars); cwd — каталог запуска (относительный — от проекта)
+export type TeamDef = { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; cwd?: string; pass?: string[] };
+// Разбор командного файла: имя → определение или почему его не передать другим агентам
+export type TeamRead = Record<string, TeamDef | { why: string }>;
 
 // Учтённый файл исполняемых настроек: строки показа и данные отпечатка (null — исполняемого нет)
 export type Inspected = { lines: string[]; data: unknown } | null;

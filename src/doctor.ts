@@ -1,7 +1,8 @@
 // miksy doctor — что разошлось между слоями и тем, что лежит на диске. Только чтение.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Adapter } from "./adapter";
+import type { Adapter, TeamStatus } from "./adapter";
+import { projectNotes, teamNotesLine, teamSummary } from "./teammcp";
 import { type Action, plan, verifyMerges } from "./apply";
 import { allLayerMcp, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, secretsProblems, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, type WalkCut } from "./load";
 import { machineRoots, rootText } from "./roots";
@@ -100,6 +101,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const trust: Finding[] = [];
   const pendingTrust: PendingTrust[] = []; // нужно решение пользователя (исполняемые настройки агента)
   const declined: PendingTrust[] = []; // пользователь отказал в доверии (miksy trust)
+  const teamBy = new Map<string, TeamStatus[]>(); // серверы команды по проекту (круг 12s)
   const literals: Finding[] = []; // значение секрета в настройке, записанной не miksy (конфликт)
   const emptySecrets: Finding[] = []; // секрет, который использует сервер, пустой
   // План размещения skills проекта — как у sync (src/placement.ts), один на цель
@@ -129,6 +131,11 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
         for (const detail of trustPlan(rendered.result, t.target, machine, before, actions, adapter.id, undefined, undefined, trustMark(manifest, id)).missing) trust.push({ ...where, detail });
         const p = rendered.result.trustPending;
         if (p) (p.declined ? declined : pendingTrust).push(p);
+        // Серверы команды проекта (круг 12s): итог каждого агента — по проекту
+        if (rendered.result.team) {
+          const k = fold(pathKey(rendered.result.team.dir));
+          if (!(teamBy.get(k) ?? []).some((s) => s.agent === adapter.id)) teamBy.set(k, [...(teamBy.get(k) ?? []), rendered.result.team]);
+        }
         for (const h of literalFindings(actions, secrets, t.target.scope === "global" ? "--global" : t.target.dir, adapter.id)) {
           literals.push({ ...where, detail: h.text });
           for (const n of h.names) explained.add(`${pathKey(h.file)}|${n}`);
@@ -360,6 +367,10 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   section("Проекты без доверия", "причина для каждого агента; чужое доверие не меняется", trust);
   if (pendingTrust.length) out.push(`Нужно решение пользователя о доверии (${pendingTrust.length}) — у проектов исполняемые настройки агента, которые ставил не miksy (команда проекта, ответы в окне ${dialogTitle()}, чужие файлы); без решения miksy доверие не ставит:`,
     ...pendingText(pendingTrust), agentNote(), "");
+  // Серверы команды без решения и изменённые командой после «да» (круг 12s) — одной строкой на проект
+  const teamSum = [...teamBy.values()].map((list) => teamSummary(list, `miksy trust ${quoteArg(list[0]!.rel || list[0]!.dir)}`));
+  const teamWait = teamSum.flatMap((s) => s.wait).map((detail) => ({ agent: "—", target: "", detail }));
+  section("Серверы команды ждут решения", "это запуск команд из репо проекта: агентам, которые файл команды не читают, miksy передаёт их только после вашего «да» (или import_mcp в слое); не нужны — import_mcp: false в слое проекта, один сервер — exclude: [mcp.<имя>]", teamWait);
   section("Исполняемые настройки в подкаталогах групп без git", `${dialogTitle()} наследует доверие группы на подкаталоги без своего git: эти настройки применятся без вопроса; удалите их, сделайте каталог git-репо или запретите доверие группы (trust: { ${dialogAgentId()}: false })`, inherited);
   section("Не синхронизировано", "sync для них ни разу не запускался: miksy sync --all --agent <id>", unsynced, true);
   section("Номер этой машины сменился", `в этих проектах блоки .git/info/exclude записаны этим учётом под номером ${renumbered.was}, а у машины теперь другой; пока такие блоки считаются блоками другой машины, clean не убирает файлы под их строками. Переустановили систему или пропал local/state/machine-salt — вернуть их своими: miksy sync --all --machine-was ${renumbered.was}. local/ перенесён с другого компьютера (это блоки той машины) — miksy sync --all --machine-other ${renumbered.was}: учёт перестанет считать номер своим, блоки не тронет`,
@@ -416,7 +427,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   section("Выключен сервер, которого нет в слоях", "опечатка в имени или сервер убран из слоёв", strayOff);
 
   const problems = Number(!!manifestError) + blocked.length + permissions.length + unsynced.length + forgottenNow.length + renumbered.files.length + stale.length + vanished.length + team.length + manual.length + lost.length + orphans.length + typos.length + naked.length + nakedSkills.length + missing.size
-    + values.length + secretProblems.length + undeliverable.length + skillLinks.length + groupBelow.length + former.length + badGroups.length + pendingTrust.length
+    + values.length + secretProblems.length + undeliverable.length + skillLinks.length + groupBelow.length + former.length + badGroups.length + pendingTrust.length + teamWait.length
     + emptySecrets.length + strayOff.length + missingExe.length + shimProblems.length + clashes.length + rooted.length + rootedMain.length + twins.length
     + shapeErrors.length + envLines.length;
   out.push(problems ? `Проблем: ${problems}.` : "Всё синхронизировано.");
@@ -521,6 +532,11 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
     for (const f of exposed) info.push(`  ${f.agent}  ${f.target}`);
   }
   if (secretFiles.info.length) info.push(`Файлы секретов (${secretFiles.info.length}):`, ...secretFiles.info.map((l) => "  " + l));
+  // Серверы команды, которые не передаются (справки «не передаю»): строка на проект
+  const teamNotes = [...teamBy.values()].map((list) => ({ rel: list[0]!.rel || list[0]!.dir, notes: projectNotes(list) })).filter((x) => x.notes.length);
+  if (teamNotes.length) info.push(`Серверы команды, которые не передаются другим агентам (${teamNotes.length}) — по проекту подробно: miksy explain <проект>:`, ...teamNotes.map((x) => "  " + teamNotesLine(x.rel, x.notes)));
+  const teamNo = teamSum.flatMap((s) => s.declined);
+  if (teamNo.length) info.push(`Серверы команды: вы отказались передавать их другим агентам (${teamNo.length}) — пересмотреть: miksy trust <проект>:`, ...teamNo.map((l) => "  " + l));
   if (declined.length) info.push(`Доверие отклонено пользователем (${declined.length}) — miksy его не ставит; пересмотреть: miksy trust <проект>:`,
     ...declined.map((p) => `  ${decisionTitle(p.agent)}  ${p.rel || p.dir}`));
   if (advice.length) {

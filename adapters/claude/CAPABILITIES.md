@@ -202,3 +202,13 @@ Claude хранит путь проекта «как открыли»: на Wind
 MCP и skills проверяются по init-событию `claude -p --output-format stream-json` (печатается до
 обращения к модели, вход не нужен); правила — `claude -p /context` или один запрос haiku с
 токеном в `CLAUDE_CODE_OAUTH_TOKEN`.
+
+## Серверы команды (круг 12s)
+
+- Командный `.mcp.json` Claude читает сам (с одобрением серверов — `trust.approvals`); его серверы miksy передаёт
+  Codex, opencode и Antigravity (`teamMcp`, `teammcp.ts`). `${ИМЯ}` и `${ИМЯ:-значение}` Claude раскрывает сам — та же
+  форма у всех серверов команды, их раскрывает `miksy mcp`. headersHelper, oauth и SSE — не передаются, справка.
+- Серверы конфига opencode и `.codex/config.toml` команды Claude получает в local scope проекта:
+  `{ "type": "stdio", "command": "miksy", "args": ["mcp", "claude", "<место>", "<сервер>"] }`.
+- Вживую (2.1.319 Windows, 2.1.310 macOS; `claude mcp list`, папка настроек — песочница): серверы из `.opencode/opencode.json` и
+  `.codex/config.toml` команды — «✔ Connected» (`miksy` без пути находится по PATH).

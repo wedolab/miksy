@@ -14,6 +14,7 @@ import { shimPath, shimState } from "../../src/shim";
 import { splitInstructions } from "../../src/instructions";
 import { adoptCodexTable } from "./adopt";
 import { codexTrust } from "./trust";
+import { readCodexToml } from "./teammcp";
 
 export const HEADER = (layers: string[]) =>
   `<!-- Сгенерировано miksy (слои: ${layers.join(" → ")}). Не править вручную — изменения вносить в конфигурацию miksy (слои). -->`;
@@ -25,8 +26,9 @@ export function nativeMcp(s: McpServer, launch?: Launcher): Record<string, unkno
   if (special === "skip") return null;
   const d = deliver(s, launch, "helper");
   const base: Record<string, unknown> =
-    // Переносимая форма: Codex очищает окружение сервера (на Windows нет и HOME) — MIKSY_CONFIG, если задан, нужен miksy mcp
-    d.kind === "stdio" ? { command: d.command, args: d.args, ...(d.portable && { env_vars: ["MIKSY_CONFIG"] }) }
+    // Переносимая форма: Codex очищает окружение сервера (на Windows нет и HOME) — MIKSY_CONFIG, если задан, нужен miksy mcp;
+    // серверу команды (круг 12s) — и переменные, на которые ссылается его определение
+    d.kind === "stdio" ? { command: d.command, args: d.args, ...(d.portable && { env_vars: ["MIKSY_CONFIG", ...(s.team?.env ?? [])] }) }
     : d.kind === "helper" ? { url: d.url, http_headers_helper: d.helper }
     : s.url ? { url: s.url, ...(s.headers && { http_headers: s.headers }) }
     : { command: s.command, args: s.args ?? [], ...(s.env && { env: s.env }) };
@@ -75,6 +77,9 @@ export const codex: Adapter = {
   // node_repl заводит само приложение Codex (computer use), это не пользовательский сервер
   internalMcp: ["node_repl"],
   nativeMcp,
+  // Командный .codex/config.toml (круг 12s): Codex читает его сам (при доверии проекту) — серверы из него получают
+  // остальные агенты, сам Codex от miksy — ничего
+  teamMcp: { files: [".codex/config.toml"], read: readCodexToml },
   httpSecrets: "helper",
   projectMcp: "portable",
   knownDirs: (machine) => Object.keys(readConfig(homePath(machine, "codex", ".codex/config.toml")).projects ?? {}),

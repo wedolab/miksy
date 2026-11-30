@@ -204,3 +204,22 @@ env_vars = ["MIKSY_CONFIG"]
 - 10w, вживую, 5 stdio-серверов и HTTP-мост: все подняты, секрет и заголовок дошли, после выхода Codex (и снятия его
   процесса) серверов, `miksy`, `bun`, `cmd` не осталось. Время до готовности всех 6 через `miksy` / обёртки
   напрямую: macOS 157 / 133 мс (первый холодный запуск — 585), Windows 272–366 / 219–232 мс.
+
+## Серверы команды (круг 12s)
+
+- Командный `.codex/config.toml` (отслеживаемый git) Codex читает сам, только при доверии проекту: из него Codex от
+  miksy ничего не получает, а его серверы miksy передаёт Claude, opencode и Antigravity (`teamMcp`, `teammcp.ts`:
+  `env_vars` → переменные «как есть», `cwd`; `bearer_token_env_var`, `env_http_headers`, `enabled_tools` и
+  `disabled_tools`, `${…}` в строках — не передаются, справка). Командный `.codex/config.toml` занимает файл, куда miksy
+  пишет Codex, — в таком проекте Codex серверов от miksy не получает вовсе.
+- Серверы `.mcp.json` и конфига opencode команды Codex получает в своём `.codex/config.toml` проекта:
+  `command = "miksy"`, `args = ["mcp", "codex", "<место>", "<сервер>"]`, `env_vars = ["MIKSY_CONFIG", <переменные
+  из ссылок ${…}>]` — Codex очищает окружение сервера, без `env_vars` переменная до `miksy mcp` не дойдёт.
+- Вживую (0.164.0 Windows, app-server `mcpServerStatus/list`): stdio-сервер команды с `${TEAM_V:-from-default}`,
+  `bash scripts/mcp/stub.sh` (Git for Windows, каталог запуска — папка проекта) и сервер из
+  `.opencode/opencode.json` — connected, инструменты есть; значение по умолчанию дошло. Команда изменила сервер без
+  sync — Codex показывает «handshaking with MCP server failed: … команда проекта изменила его в .mcp.json после вашего
+  решения … miksy trust <папка>».
+- 0.163.0 macOS: app-server в песочнице без входа список серверов не отдаёт (thread/start ждёт входа — 401), но по
+  журналам заглушек Codex поднял все три сервера через `miksy mcp` (initialize, tools/list), значение по умолчанию
+  дошло, bash-скрипт запущен из папки проекта; изменённый командой сервер при следующем запуске не стартовал.

@@ -41,6 +41,8 @@ export interface Launcher {
   bridge(s: McpServer): string; // путь обёртки моста для command
   files(): RenderedFile[]; // сгенерированные скрипты (по одному на сервер и способ)
   kept(name: string): RenderedFile[]; // уже записанные скрипты сервера (keep): как лежат на диске
+  // Сервер команды (круг 12s): справка запуска в каталоге места проекта и команда «miksy mcp …» (src/teammcp.ts)
+  team(s: McpServer): Run;
 }
 
 export interface LaunchOptions {
@@ -54,6 +56,8 @@ export interface LaunchOptions {
   // Переносимая форма невозможна (место в дереве есть у двух корней — miksy mcp не различил бы их): почему; в
   // конфиг — пути этой машины с этим предупреждением
   portableBlocked?: string;
+  // Место проектной цели в дереве — для серверов команды (у любого агента запуск через miksy mcp, круг 12s)
+  place?: string;
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -76,6 +80,8 @@ export function scriptName(server: string, kind: Kind): string {
 }
 // Причина, по которой сервер на этой машине не запускается (круг 11b): рядом с обёрткой, вместо неё
 export const reasonName = (server: string, kind: "stdio" | "bridge") => `${scriptName(server, kind)}.json`;
+// Справка запуска сервера команды (круг 12s): что запускать — читает miksy mcp
+export const teamName = (server: string) => `${scriptName(server, "stdio")}.team.json`;
 // Флаг вида в команде miksy mcp; у имени со stdio- и HTTP-вариантами (anyKind) его нет — файл проекта одинаков на всех ОС
 const flag = (s: McpServer, kind: "stdio" | "bridge") => (kind === "bridge" && !s.anyKind ? ["--bridge"] : []);
 // Имена до фазы 2г-2 (без хеша): обёртки сохранённых keep-ом серверов, записанные раньше
@@ -352,6 +358,17 @@ export function createLauncher(o: LaunchOptions): Launcher {
       const env = Object.fromEntries(Object.entries(s.env ?? {}).filter(([k]) => bridgeEnv(k)));
       return wrapper(s, scriptName(s.name, "bridge"), `мост MCP-сервера ${s.name} (${o.agent}, ${where})`, argv, env, names, { reset: BRIDGE_RESET, cwd: secretsDir });
     },
+    team(s) {
+      if (o.place === undefined || !s.team) throw new DeliveryError("сервер команды — только в проекте");
+      const rel = `run/${safeName(o.agent)}/${placeSlug(o.place)}/${teamName(s.name)}`;
+      const t = s.team;
+      const content = JSON.stringify({ server: s.name, source: t.source, reader: t.reader, hash: t.hash, dir: t.dir }, null, 2) + "\n";
+      const clash = made.get(fold(rel));
+      if (clash && clash.mode === "own" && clash.content !== content) throw new Error(`${rel}: два разных файла получили одно имя (ошибка miksy)`);
+      made.set(fold(rel), { base: "local", path: rel, mode: "own", content });
+      runs++;
+      return { command: "miksy", args: ["mcp", o.agent, o.place, s.name] };
+    },
     files: () => [...made.values()],
     kept(name) {
       // Записанное раньше определение может ссылаться на каталог по абсолютному пути (до переносимой формы)
@@ -372,6 +389,12 @@ export type Delivered =
   | { kind: "file"; url: string; headers: Record<string, string> };
 
 export function deliver(s: McpServer, launch: Launcher | undefined, http: "helper" | "file" | "bridge"): Delivered {
+  // Сервер команды (круг 12s): HTTP — как есть (ссылок и секретов в нём нет), stdio — запуск через miksy mcp
+  if (s.team) {
+    if (s.url) return { kind: "plain", server: s };
+    if (!launch) throw new DeliveryError("сервер команды без доставки (ошибка вызова адаптера)");
+    return { kind: "stdio", ...launch.team(s), portable: true };
+  }
   const stdio = (kind: "stdio" | "bridge"): Delivered => {
     const r = launch!.run(s, kind);
     return { kind: "stdio", ...r, ...(r.command === "miksy" && { portable: true }) };

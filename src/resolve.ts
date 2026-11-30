@@ -35,18 +35,22 @@ export function merge(layers: Layer[], os: Os): Resolved {
   const variants = new Map<string, McpServer[]>(); // все определения имени (с последнего exclude) — одни и те же на любой ОС
   const notes: string[] = [];
   let importSkills: Resolved["importSkills"];
+  let importMcp: Resolved["importMcp"];
   const skillExcludes: string[] = [];
+  const mcpExcludes: string[] = [];
   const skillSecrets = new Map<string, string>();
 
   const trust: NonNullable<Resolved["trust"]> = {};
 
   for (const layer of layers) {
     if (layer.importSkills !== undefined) importSkills = { item: layer.importSkills, layer: layer.name };
+    if (layer.importMcp !== undefined) importMcp = { item: layer.importMcp, layer: layer.name };
     for (const [agent, value] of Object.entries(layer.trust ?? {}))
       trust[agent] = { item: value, layer: layer.name };
     for (const ex of layer.exclude) {
       const [kind, name] = [ex.slice(0, ex.indexOf(".")), ex.slice(ex.indexOf(".") + 1)];
       if (kind === "skill") skillExcludes.push(name);
+      if (kind === "mcp") mcpExcludes.push(name);
       const removed =
         kind === "mcp" ? [mcp.delete(name), elsewhere.delete(name), variants.delete(name)].some(Boolean)
         : kind === "skill" ? skills.delete(name)
@@ -98,8 +102,10 @@ export function merge(layers: Layer[], os: Os): Resolved {
     ...(direct.length && { perOsDirect: direct }),
     ...(mixed.length && { perOsMixed: mixed }),
     ...(importSkills && { importSkills }),
+    ...(importMcp && { importMcp }),
     ...(Object.keys(trust).length && { trust }),
     ...(skillExcludes.length && { skillExcludes }),
+    ...(mcpExcludes.length && { mcpExcludes }),
     ...(skillSecrets.size && { skillSecrets: [...skillSecrets].map(([item, layer]) => ({ item, layer })) }),
     notes,
   };

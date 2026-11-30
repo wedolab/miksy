@@ -1,0 +1,48 @@
+// Командный конфиг opencode в проекте (круг 12s; src/teammcp.ts): серверы для агентов, которые его не читают. opencode
+// подставляет {env:ИМЯ} (в общей форме — ${ИМЯ}) и {file:путь}; ${…} не раскрывает — такую строку другие агенты поняли бы иначе
+import type { TeamDef, TeamRead } from "../../src/adapter";
+import { readJsoncText } from "../../src/jsonc";
+import { extraKey, isObj, isStr, strList, strMap, why } from "../../src/teamdef";
+
+class Skip extends Error {}
+const conv = (s: string) => {
+  if (s.includes("${")) throw new Skip("строка с ${…} — opencode её не раскрывает, а другие агенты раскрыли бы");
+  if (/\{file:[^}]*\}/.test(s)) throw new Skip("значение из файла ({file:…}) — пока не передаётся");
+  return s.replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, n: string) => `\${${n}}`);
+};
+const convMap = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, conv(v)]));
+
+function one(d: unknown): TeamDef | { why: string } {
+  if (!isObj(d)) return why("определение — не объект");
+  if (d.enabled === false) return why("выключен в файле команды (enabled: false)");
+  if (d.oauth !== undefined && d.oauth !== false) return why("настройка входа OAuth (oauth) — у других агентов её нет");
+  try {
+    if (d.type === "local") {
+      const k = extraKey(d, ["type", "command", "environment", "enabled", "timeout"]);
+      if (k) return why(`поле ${k} — у других агентов его нет`);
+      if (!strList(d.command) || !d.command.length || !d.command[0]) return why("command — не список строк");
+      if (d.environment !== undefined && !strMap(d.environment)) return why("environment — не словарь строк");
+      const [command, ...args] = d.command.map(conv);
+      return { command, ...(args.length && { args }), ...(d.environment && Object.keys(d.environment).length && { env: convMap(d.environment) }) };
+    }
+    if (d.type === "remote") {
+      const k = extraKey(d, ["type", "url", "headers", "enabled", "timeout", "oauth"]);
+      if (k) return why(`поле ${k} — у других агентов его нет`);
+      if (!isStr(d.url) || !d.url) return why("нет url");
+      if (d.headers !== undefined && !strMap(d.headers)) return why("headers — не словарь строк");
+      return { url: conv(d.url), ...(d.headers && Object.keys(d.headers).length && { headers: convMap(d.headers) }) };
+    }
+  } catch (e) {
+    if (e instanceof Skip) return why(e.message);
+    throw e;
+  }
+  return why(`тип ${String(d.type)} неизвестен`);
+}
+
+export function readOpencodeConfig(text: string): TeamRead {
+  const doc = readJsoncText(text);
+  if (!isObj(doc)) throw new Error("не объект JSON");
+  const servers = doc.mcp ?? {};
+  if (!isObj(servers)) throw new Error("mcp — не объект");
+  return Object.fromEntries(Object.entries(servers).map(([n, d]) => [n, one(d)]));
+}

@@ -26,6 +26,11 @@ export interface McpServer {
   // Ставит renderFor: среди вариантов имени есть и HTTP, и stdio — команда miksy mcp без --bridge (одна на всех ОС),
   // miksy mcp сам находит, что записано на этой машине (круг 11b-3)
   anyKind?: boolean;
+  // Сервер команды (круг 12s, src/teammcp.ts): из командного файла другого агента. Агенту в конфиг идёт «miksy mcp …»
+  // (stdio) или url как есть (HTTP без ссылок); определение miksy mcp читает из файла команды при запуске и сверяет
+  // хеш одобренного. source — файл команды (абсолютный путь), reader — id агента, чей это файл; env — имена переменных
+  // окружения, которые сервер берёт у агента (ссылки ${…} и переданные как есть)
+  team?: { source: string; reader: string; hash: string; dir: string; env: string[] };
 }
 
 export interface Instruction {
@@ -45,6 +50,9 @@ export interface Skill {
 // Импорт командных skills: auto — все, но не больше лимита на проект; all — все;
 // список имён; false — выключен
 export type ImportSkills = "auto" | "all" | string[] | false;
+// Серверы команды для агентов, которые файл команды не читают (круг 12s): all — передавать без вопроса (решение слоя);
+// список имён — только эти, без вопроса; false — не передавать. Нет настройки — спросить пользователя
+export type ImportMcp = "all" | string[] | false;
 
 export interface Layer {
   name: string;
@@ -52,6 +60,7 @@ export interface Layer {
   description?: string;
   exclude: string[];
   importSkills?: ImportSkills;
+  importMcp?: ImportMcp;
   trust?: TrustSetting; // доверие проектов слоя: false — miksy не ставит (и снимает своё)
   target?: boolean; // слой дерева: его каталог workspace — цель-группа (target: true в layer.yaml)
   skillSecrets?: string[]; // секреты, которые skills этого места могут получить через miksy secret (skill_secrets; круг 11k)
@@ -126,9 +135,11 @@ export interface Resolved {
   perOsDirect?: string[];
   perOsMixed?: string[]; // из них — имена, у которых есть и HTTP-, и stdio-вариант (круг 11b-3)
   importSkills?: Sourced<ImportSkills>;
+  importMcp?: Sourced<ImportMcp>;
   // Доверие по агентам — самый конкретный слой, где оно задано
   trust?: Record<string, Sourced<boolean>>;
   skillExcludes?: string[]; // exclude: skill.* — действует и на импорт командных skills
+  mcpExcludes?: string[]; // exclude: mcp.* — действует и на серверы команды (круг 12s)
   below?: Below; // цель ниже цели-группы: что агенты, читающие родительские каталоги, получат от групп
   notes: string[];
 }

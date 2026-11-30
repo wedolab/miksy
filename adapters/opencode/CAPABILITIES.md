@@ -180,3 +180,15 @@ miksy пишет глобальные настройки opencode в `<XDG_CONFI
 - 10w, вживую (2.1.4 Windows и macOS), `mcp list`: 5 stdio-серверов и HTTP-мост — «connected», секрет и заголовок
   дошли, после `service stop` процессов не осталось; время `mcp list` до «connected» у всех через `miksy` и
   напрямую — в пределах разброса (macOS 704–737 мс, Windows 904–993 мс).
+
+## Серверы команды (круг 12s)
+
+- Командные конфиги opencode (`opencode.json(c)`, `.opencode/opencode.json(c)`, отслеживаемые git) opencode читает сам;
+  их серверы miksy передаёт Claude, Codex и Antigravity (`teamMcp`, `teammcp.ts`: `{env:X}` → `${X}`; `{file:…}`,
+  `${…}` в строках, `oauth`, `enabled: false` — не передаются, справка). `.mcp.json` opencode не читает (вживую: в
+  `mcp list` серверы `.mcp.json` есть только переданные miksy).
+- Серверы `.mcp.json` и `.codex/config.toml` команды opencode получает в своём `opencode.json` проекта:
+  `{ "type": "local", "command": ["miksy", "mcp", "opencode", "<место>", "<сервер>"] }`; окружение сервера — окружение
+  opencode (переменные ссылок `${…}` доходят).
+- Вживую (2.1.4 Windows и macOS, `mcp list`): серверы `.mcp.json` (bun-заглушка и `bash scripts/…`) и
+  `.codex/config.toml` команды — connected.

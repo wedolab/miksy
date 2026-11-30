@@ -3,7 +3,7 @@ import { ADAPTERS, rulesExample } from "./agents";
 import { BUILTIN_SKILL, withBuiltin } from "./builtin";
 export { ADAPTERS };
 import type { Adapter, RenderedFile, RenderResult, Target } from "./adapter";
-import { createLauncher, stableBun } from "./launch";
+import { createLauncher, portableName, stableBun } from "./launch";
 import { existsSync } from "node:fs";
 import { canonical, fold, inside, pathKey, quoteArg, sameFolded, sameKey, samePath, slash, driveRoot, trimSlash } from "./paths";
 import { dirname, join, relative, resolve } from "node:path";
@@ -15,7 +15,10 @@ import { type AgentId, droppedImports, type Readers, scanTeamSkills, withTeamSki
 import { applyPlacement, emptyPlacement, type Placement, type PlacementRun, planPlacement } from "./placement";
 import { loadManifest, type Manifest, saveManifest, sha, type TargetState } from "./manifest";
 import { applyMoves, findMoves, HOW, type Move } from "./relocate";
-import { moveDecisions, saveMovedDecisions } from "./trust";
+import { moveDecisions, saveMovedDecisions, teamDecisions } from "./trust";
+import { scanTeamMcp, teamItem, teamPicks } from "./teammcp";
+import { commandOn, teamLine } from "./teamrun";
+import type { TeamStatus } from "./adapter";
 import type { Action } from "./apply";
 import type { Below, Layer, Machine, McpServer, Resolved } from "./types";
 import { bridgeEnv, refsIn, SECRET_MARK, type HttpDelivery, type SkippedMcp, substitute } from "./vars";
@@ -384,7 +387,24 @@ export function launcherFor(adapter: Adapter, target: Target, machine: Machine) 
   const portable = portableTarget(adapter, target) && target.scope === "project" ? target.rel : undefined;
   const blocked = portable === undefined ? undefined : sharedPlace(portable, machine);
   return createLauncher({ os: machine.os, local: join(configRoot(), "local"), agent: adapter.id, target, bun: stableBun(process.execPath), engine: ENGINE,
-    ...(portable !== undefined && { portable }), ...(blocked && { portableBlocked: blocked }) });
+    ...(portable !== undefined && { portable }), ...(blocked && { portableBlocked: blocked }), ...(target.scope === "project" && { place: target.rel }) });
+}
+
+// Серверы команды проекта для агента (круг 12s, src/teammcp.ts): что передаётся (серверы для рендера), что нет и почему
+export function teamMcpFor(adapter: Adapter, t: TargetSpec, cfg: Resolved, machine: Machine): { items: Resolved["mcp"]; status?: TeamStatus } {
+  if (t.target.scope !== "project" || !t.target.git) return { items: [] };
+  const dir = t.target.dir, rel = t.target.rel;
+  const scan = scanTeamMcp(dir);
+  if (!scan.servers.length && !scan.errors.length) return { items: [] };
+  const placeOk = portableName(rel) && !sharedPlace(rel, machine);
+  const { picks, notes } = teamPicks(adapter.id, dir, scan, cfg, {
+    os: machine.os, decisions: teamDecisions(dir), off: new Set(machine.mcpOff), canRun: (n) => placeOk && portableName(n), which: commandOn(machine.os),
+  });
+  const items = picks.filter((p) => p.state === "ok").map((p) => ({ item: teamItem(p.server, dir), layer: `команда: ${p.server.file}` }));
+  // Справки «не передаю» — не в result.notes: их, новые с прошлого показа и свёрнутые по агентам и проектам, печатает
+  // sync в конце (commands.ts), все — doctor и explain
+  const status: TeamStatus = { dir, rel, agent: adapter.id, errors: scan.errors, notes: [...scan.errors.map((why) => ({ name: "", file: "", why })), ...notes], picks: picks.map((p) => ({ name: p.server.name, file: p.server.file, state: p.state, hash: p.server.hash, line: teamLine(p.server), ...(p.why && { why: p.why }), ...(p.layer && { layer: p.layer }) })) };
+  return { items, status };
 }
 
 // Место в дереве, которое есть у двух корней (раздел корня совпадает с папкой другого — treeClashes, и в обоих есть
@@ -432,6 +452,9 @@ export function renderFor(
   const launch = launcherFor(adapter, t.target, machine);
   const portable = portableTarget(adapter, t.target) ? launch.canRun : undefined;
   const { resolved, missing, skipped, secretServers, usedSecrets, serverUses, empty } = substitute(portable ? withElsewhere(t.cfg, portable) : t.cfg, machine, secrets, { agent: adapter.id, http: httpFor(adapter, t.target), portable, off: new Set(machine.mcpOff) });
+  // Серверы команды (круг 12s) — после подстановки: их ${…} — переменные окружения агента, не miksy
+  const teamMcp = teamMcpFor(adapter, t, resolved, machine);
+  if (teamMcp.items.length) resolved.mcp = [...resolved.mcp, ...teamMcp.items];
   const team = teamFor(resolved, t.target, adapter);
   const ownedFiles = Object.keys(prev?.files ?? {});
   // Ниже группы: агенту, который сам читает правила родительских каталогов, — только отрезок цели.
@@ -443,6 +466,7 @@ export function renderFor(
   const cfg = below && inherits.rules ? { ...team.cfg, instructions: team.cfg.instructions.filter((i) => layers!.includes(i.layer)), layers: layers! } : team.cfg;
   const result = adapter.render(cfg, t.target, machine, { ownedFiles, keep: skipped.map((s) => s.name), launch, skipped });
   const skillsSeen = placement && t.target.scope === "project" ? applyPlacement(result, adapter.id, t.target.dir, placement, prev) : undefined;
+  if (teamMcp.status) result.team = teamMcp.status;
   // Копии импорта, которые агент больше не получает: командный skill он находит сам (справка вместе с их удалением)
   if (placement && t.target.scope === "project" && prev && cfg.importSkills)
     for (const n of droppedImports(t.target.dir, adapter.id, adapter.title, READERS, Object.keys(prev.files), cfg.skills.map((x) => x.item.name)))
@@ -679,4 +703,36 @@ export function vanishedTarget(path: string, manifest: Manifest, machine: Machin
   if (!id) return null;
   const key = id.slice(id.indexOf("|") + 1);
   return formerTarget({ dir: key, rel: treeOf(key, machineRoots(machine)) });
+}
+
+// Серверы команды проекта для miksy explain (круг 12s): по серверу — какие агенты видят его сами, кому miksy передаёт,
+// кому нет и почему
+export function teamExplain(t: TargetSpec, machine: Machine, adapters: Adapter[]): string[] {
+  if (t.target.scope !== "project") return [];
+  const dir = t.target.dir;
+  const statuses = adapters.flatMap((a) => { const s = teamMcpFor(a, t, t.cfg, machine).status; return s ? [s] : []; });
+  if (!statuses.length) return [];
+  const LABEL: Record<string, string> = { ok: "передаётся", ask: "нет решения", changed: "команда изменила после «да» — нужно новое решение", no: "вы ответили «нет»",
+    off: "не передаётся (import_mcp в слое или miksy mcp off)", excluded: "исключён (exclude в слое)", layer: "сервер слоя с этим именем главнее", blocked: "не передать" };
+  const out = ["", "Серверы команды (MCP из закоммиченных файлов агентов в репо проекта)", ...statuses[0]!.errors.map((e) => "  " + e)];
+  let decide = false;
+  for (const s of scanTeamMcp(dir).servers) {
+    const parts: string[] = [];
+    const self = adapters.filter((a) => a.teamMcp?.files.includes(s.file)).map((a) => a.title);
+    if (self.length) parts.push(`сами: ${self.join(", ")}`);
+    const by = new Map<string, string[]>();
+    const whys = new Set<string>();
+    for (const st of statuses) {
+      const p = st.picks.find((x) => x.name === s.name && x.file === s.file);
+      if (!p) continue;
+      by.set(p.state, [...(by.get(p.state) ?? []), agentTitle(st.agent)]);
+      if (p.why) whys.add(p.why);
+      if (p.state === "ask" || p.state === "changed" || p.state === "no") decide = true;
+    }
+    for (const [state, list] of by) parts.push(`${LABEL[state] ?? state}: ${list.join(", ")}`);
+    out.push(`  ${s.name}  (${s.file})  ${parts.join("; ") || "—"}`, ...[...whys].map((w) => `      ${w}`));
+  }
+  if (decide) out.push(`  решение (это запуск команд из репо): miksy trust ${quoteArg(t.target.rel || dir)}`);
+  out.push("  не нужны другим агентам: import_mcp: false в слое проекта; один сервер — exclude: [mcp.<имя>]");
+  return out;
 }

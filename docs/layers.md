@@ -48,7 +48,7 @@ Skill `miksy` объясняет агентам, как менять конфи�
 | `instructions/*.md` | правила — обычный markdown; склеиваются по порядку слоёв и по имени файла |
 | `mcp/<имя>.yaml` | MCP-сервер («[Подключить MCP-сервер](../README.md#подключить-mcp-сервер)») |
 | `skills/<имя>/SKILL.md` | skill («[Добавить свой skill](../README.md#добавить-свой-skill)») |
-| `layer.yaml` | особые настройки слоя: `exclude`, `import_skills`, `trust`, `target`, `description` |
+| `layer.yaml` | особые настройки слоя: `exclude`, `import_skills`, `import_mcp`, `trust`, `target`, `description` |
 
 Эти имена заняты — так нельзя назвать организацию или проект (как и `hooks/` и `policies/`: их miksy не читает).
 
@@ -110,6 +110,7 @@ miksy проверяет файлы настроек перед записью. 
 | `layer.yaml` | `description` | строка |
 | | `exclude` | список `mcp.<имя>`, `skill.<имя>`, `instructions.<файл>` |
 | | `import_skills` | `auto`, `all`, `false` или список имён |
+| | `import_mcp` | `all`, `false` или список имён ([серверы команды](trust.md#серверы-команды-для-других-агентов)) |
 | | `trust` | `{ claude: true, codex: false }` |
 | | `target` | `true` или `false` |
 | | `skill_secrets` | список имён секретов (`[ACME_TOKEN]`) |

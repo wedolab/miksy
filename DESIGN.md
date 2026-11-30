@@ -197,7 +197,7 @@ Windows отдал бы такому подпроцессу исходное о�
 
 ```
 <каталог слоя>/
-├── layer.yaml             description, exclude, import_skills, trust, target
+├── layer.yaml             description, exclude, import_skills, import_mcp, trust, target
 ├── instructions/*.md      фрагменты правил, склеиваются по имени файла
 ├── skills/<skill>/SKILL.md
 └── mcp/<server>.yaml
@@ -215,6 +215,7 @@ Windows отдал бы такому подпроцессу исходное о�
 | `description` | описание (для `explain`) |
 | `exclude` | `[mcp.<имя>, skill.<имя>, instructions.<файл>]` — убрать пришедшее сверху (§7) |
 | `import_skills` | `auto` (до 30), `all`, список имён или `false` — импорт командных skills (§10) |
+| `import_mcp` | `all`, список имён или `false` — серверы команды другим агентам без вопроса или нет (§8.7); нет — спросить |
 | `trust` | `{ claude?: bool, codex?: bool }` — доверие целям слоя (§8.7) |
 | `target` | `true` — каталог этого слоя дерева становится целью без git (§6a); ставит и снимает `miksy target` |
 
@@ -661,7 +662,7 @@ git правила групп выше придут дважды — извес�
 | MCP | Объединение по `name`; нижний слой заменяет определение целиком |
 | Исключение | `exclude` в `layer.yaml`; действует на пришедшее из слоёв выше, не на своё |
 | Ограничение по ОС | `os: [windows]` в MCP — на других ОС сервер пропускается |
-| `trust`, `import_skills` | Самый конкретный слой, где задано |
+| `trust`, `import_skills`, `import_mcp` | Самый конкретный слой, где задано |
 
 Формат MCP-сервера:
 
@@ -706,6 +707,7 @@ interface Adapter {
   current?(target, machine): CurrentState;      // что агент видит сейчас (doctor, adopt, --out)
   skillDirs?: string[];                         // где агент САМ находит skills проекта
   skillsDeep?: string[]; skillNames?: "any";    // где ищет и глубже; находит по папке при любом name (12r)
+  teamMcp?: { files; read(text, file) };        // командные файлы MCP, которые агент читает сам, и их разбор (12s)
   internalMcp?: string[];                       // свои MCP агента — doctor их не показывает
   knownDirs?(machine): string[];                // каталоги, где агент уже работал
   inherits?(target): { rules?; skills?; mcp? }; // что агент читает из родительских каталогов (§6a)
@@ -1360,6 +1362,39 @@ TOML, доверие, одобрения → удаления скриптов `
   скрыт exclude с момента одобрения (`approvalExclude`).
 - **Группы без git:** доверие Claude группы наследуют её подкаталоги без git — `doctor`
   ищет там исполняемые настройки (`inheritedExec`).
+- **Серверы команды — другим агентам** (круг 12s; `src/teammcp.ts`, `src/teamrun.ts`, `src/teamdef.ts`). Командный
+  файл серверов агента — `Adapter.teamMcp` (Claude: `.mcp.json`, opencode: `opencode.json(c)` и
+  `.opencode/opencode.json(c)`, Codex: `.codex/config.toml`); командный — только отслеживаемый git (`teamFiles`).
+  `read` разбирает его в общую форму `TeamDef` (command, args, env, url, headers, cwd, pass — переменные «как есть»;
+  строки — со ссылками `${ИМЯ}`/`${ИМЯ:-значение}` по правилам Claude: opencode `{env:X}` → `${X}`, Codex `env_vars` →
+  pass) или в причину «не передать» (поле без аналога, `{file:}`, `${…}` там, где агент его не раскрывает, SSE,
+  headersHelper, oauth, `enabled: false`). Хеш — от имени и формы (`teamHash`), файл в него не входит.
+  `teamPicks` решает для агента-получателя: свои файлы агента он читает сам (из них ему ничего, а имя из своего файла
+  главнее чужого); одно имя в двух чужих файлах — первый по порядку адаптеров; дальше `import_mcp` (false / список),
+  `exclude: [mcp.<имя>]` (`Resolved.mcpExcludes`), сервер слоя с тем же именем главнее (разное определение — справка),
+  `mcp_off`, «передать нельзя» (`whyNot`: имя или место не передать команде miksy; HTTP со ссылкой или
+  заголовком, похожим на секрет; команды нет на машине — `resolveCommand`, bash на Windows — `windowsBash`, не WSL),
+  затем решение: `import_mcp: all`/список — слой; иначе `local/trust.json` → `teammcp.servers` (имя → ответ и хеш):
+  ok, no, changed («да» о другом хеше), ask. Передаётся `ok`: в `renderFor` после `substitute` (ссылки команды — не
+  переменные miksy) элемент `McpServer.team`; `deliver` даёт HTTP как есть, stdio — `Launcher.team`: справка
+  `local/run/<агент>/<placeSlug(место)>/<сервер>-stdio-<хеш>.team.json` (файл команды, reader, хеш, папка; own-файл
+  учёта — «от команды, из <файл>») и команда `miksy mcp <агент> <место> <сервер>` у любого агента, в том числе у
+  Claude (Codex — `env_vars` с именами ссылок). `miksy mcp` (`runTeam`) читает определение из файла команды, сверяет
+  хеш (иначе — отказ с текстом для человека и командой), раскрывает ссылки из своего окружения, запускает в папке
+  проекта (`.cmd`/`.bat` на Windows — через `cmd /d /s /c`). Значения env и заголовков файла команды никуда не
+  копируются и не печатаются (строка показа — `teamLine`, только имена).
+  Решение — `DecisionKind` `teammcp` (`PendingTrust.team`: серверы и получатели): вопрос в конце `sync` — только когда
+  набор серверов без решения изменился (`local/state/team-mcp.json`, `freshTeamAsks`), `miksy trust <проект>` —
+  всегда (названный проект — и о решённых); после ответа — `runTarget` получателей. `doctor` — «Серверы команды ждут
+  решения» (без решения и изменённые после «да»), отказ — в «Справочно» (`teamSummary`); `explain` — по серверу: кто
+  видит сам, кому передаётся, кому нет и почему (`teamExplain`). Справки «не передаю» (`TeamNote`: сервер, файл,
+  причина — без агента) не идут в `RenderResult.notes`: `sync` в конце печатает только новые с прошлого показа
+  (`local/state/team-mcp-notes.json`, `freshTeamNotes`) одной строкой на сервер, файл и причину — агенты и проекты
+  списком (`teamNotesText`); `doctor` — все, строкой на проект в «Справочно» (`teamNotesLine`).
+  Не сделано (BACKLOG): HTTP со ссылкой в адресе или заголовке (`bearer_token_env_var`, `env_http_headers`, `{env:}` в
+  заголовке), отключение одного сервера командой (`miksy mcp off <имя> <путь>` занято смыслом «на этой машине»).
+  Командный `.codex/config.toml` занимает файл, куда miksy пишет Codex, — Codex в таком проекте серверов не получает
+  ни от слоёв, ни от команды (как и раньше).
 - Предупреждение Claude о `headersHelper` без доверия — по итогу плана (`advice`).
 
 ### 8.8. Учёт

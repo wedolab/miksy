@@ -24,7 +24,7 @@ import { finishUpdate, update } from "./update";
 import { runRestore } from "./restore";
 import { engineVersion, newerLedger, versionNote } from "./version";
 import { emptyState, joinStates, type ForgottenMark, type Manifest, otherOwners, saveManifest, splitState, strandedPaths, type TargetState, writeAtomic } from "./manifest";
-import { ADAPTERS, agentTitle, agentsFor, allProjects, allTargets, branchNote, branchNotes, clashNotes, formerGroups, stranded, formerTarget, globalTarget, type Group, groupRulesDelivered, agentDirs, enclosingTarget, layersOf, listGroups, markedKind, literalHints, outsideRoots, projectTarget, launcherFor, loadManifestMoved, movesText, READERS, renderFor, rootedTargets, rootedText, rootNotes, saveMoves, type TargetSpec, targetId, targetKey, titleOf, unprotectedSecrets, unsyncedGroups, vanishedTarget, workspaceRepoNote } from "./registry";
+import { ADAPTERS, agentTitle, agentsFor, allProjects, allTargets, branchNote, branchNotes, clashNotes, formerGroups, stranded, formerTarget, globalTarget, type Group, groupRulesDelivered, agentDirs, enclosingTarget, layersOf, listGroups, markedKind, literalHints, outsideRoots, projectTarget, launcherFor, loadManifestMoved, movesText, READERS, renderFor, teamExplain, rootedTargets, rootedText, rootNotes, saveMoves, type TargetSpec, targetId, targetKey, titleOf, unprotectedSecrets, unsyncedGroups, vanishedTarget, workspaceRepoNote } from "./registry";
 import { rulesExample } from "./agents";
 import { merge, selectGlobal } from "./resolve";
 import { builtinCopies, builtinCopyText, builtinHash } from "./builtin";
@@ -38,7 +38,8 @@ import { prepareSandbox, syncOut } from "./sync";
 import { applyMark, layerPath, markPlan, plainDirs, plainText, targetDir } from "./target";
 import { type AgentId, formatTeamSkills, scanTeamSkills, type TeamSkill } from "./teamskills";
 import { skillSwitch } from "./skilloff";
-import type { Adapter } from "./adapter";
+import type { Adapter, TeamStatus } from "./adapter";
+import { freshTeamAsks, freshTeamNotes, projectNotes, teamNotesText, teamPending } from "./teammcp";
 import type { Machine, McpServer, Resolved } from "./types";
 import { placementFor } from "./registry";
 import type { Placement } from "./placement";
@@ -153,7 +154,8 @@ MCP-серверы на этой машине
                                чужой .codex/config.toml; так же в папках без git). sync спросит
                                сам. Агенту без терминала: --confirm — только после явного «да»
                                пользователя, иначе --deny. Отозвать доверие — trust: { claude:
-                               false } в слое проекта
+                               false } в слое проекта. Здесь же — передавать ли серверы команды
+                               агентам, которые её файл не читают (заранее — import_mcp в слое)
 
 Настройки, добавленные агенту напрямую (claude mcp add и т. п.)
   miksy adopt --global <имя> --to <уровень>
@@ -234,7 +236,9 @@ let placements = new Map<string, Placement>();
 // Похожие skills у команды (круг 12q, src/skillhints.ts): «проект|skill слоя» → командные кандидаты, по всем агентам запуска
 let hintPairs = new Map<string, HintPair>();
 // Доверие ждёт решения пользователя (исполняемые настройки агента): разбор в конце sync
-let pendingTrust = new Map<string, { p: PendingTrust; adapter: Adapter; t: TargetSpec }>();
+let pendingTrust = new Map<string, { p: PendingTrust; adapter: Adapter; t: TargetSpec; adapters?: Adapter[] }>();
+// Серверы команды проектов этого запуска (круг 12s, src/teammcp.ts): проект → цель и итог каждого агента
+let teamRun = new Map<string, { t: TargetSpec; list: TeamStatus[] }>();
 // Группы машины; агенты этого запуска
 let runGroups: Group[] = [];
 let runAgents = new Set<string>();
@@ -276,6 +280,7 @@ function resetRun() {
   placements = new Map();
   hintPairs = new Map();
   pendingTrust = new Map();
+  teamRun = new Map();
   runGroups = [];
   runAgents = new Set();
   allMode = false;
@@ -509,6 +514,12 @@ function runTarget(
   if (cmd === "sync") result.warnings.push(...skillSecretCopies(result, actions));
   observe?.({ agent: adapter.id, title: t.title, scope: t.target.scope, ...(t.target.scope === "project" && { dir: t.target.dir }), actions, warnings: result.warnings });
   if (cmd === "sync") collectHints(adapter, t);
+  if (cmd === "sync" && result.team) {
+    const k = fold(pathKey(result.team.dir));
+    const e = teamRun.get(k) ?? { t, list: [] };
+    if (!e.list.some((s) => s.agent === adapter.id)) e.list.push(result.team);
+    teamRun.set(k, e);
+  }
   let conflicts = actions.filter((a) => a.kind === "conflict").length;
   // Файлы секретов, нужные этой цели (значения — только в local/secrets/, имена — в выводе)
   // Каталог секретов — ссылка на открытую или битую папку: файлы секретов не записать — отказ каждой цели, которой их нужно
@@ -996,16 +1007,23 @@ function applyTrust(adapter: Adapter, machine: Machine, t: TargetSpec, manifest:
 }
 
 // Решение о доверии: в терминале — вопрос; answer — уже данный ответ (--confirm/--deny)
-function decideTrust(list: { p: PendingTrust; adapter: Adapter; t: TargetSpec }[], machine: Machine, manifest: Manifest, answer?: "yes" | "no"): number {
+function decideTrust(list: { p: PendingTrust; adapter: Adapter; t: TargetSpec; adapters?: Adapter[] }[], machine: Machine, manifest: Manifest, answer?: "yes" | "no"): number {
   let conflicts = 0;
-  for (const { p, adapter, t } of list) {
+  for (const { p, adapter, t, adapters } of list) {
     console.log(`\n${pendingText([p]).join("\n")}`);
     const a = answer ?? askTrust(p, (q) => ask!.line(q));
     if (!a) {
-      console.log("  решение отложено — спрошу при следующем sync");
+      console.log(p.team ? `  решение отложено — когда решите: miksy trust ${quoteArg(p.rel || p.dir)} (sync спросит снова, если команда изменит серверы)` : "  решение отложено — спрошу при следующем sync");
       continue;
     }
     saveDecision(p, a);
+    // Серверы команды (круг 12s): решение — о передаче другим агентам; записать или убрать их — sync этих агентов в проекте
+    if (p.team) {
+      console.log(`  решение «${a === "yes" ? "передавать" : "не передавать"}» сохранено в local/trust.json`);
+      if (!runAgents.size) runAgents = new Set(agentsFor(machine).map((x) => x.id));
+      for (const x of adapters ?? [adapter]) conflicts += runTarget("sync", x, machine, t, manifest, {}, false);
+      continue;
+    }
     // Сохраняется решение, а не доверие: поставлено ли оно — строки ниже (круг 11r)
     console.log(`  решение «${a === "yes" ? "доверять" : "не доверять"}» сохранено в local/trust.json`);
     conflicts += applyTrust(adapter, machine, t, manifest, a);
@@ -1209,6 +1227,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       const roots = machineRoots(machine);
       let title: [string, string][];
       let cfg: Resolved;
+      let teamT: TargetSpec | undefined;
       // Без пути — текущий каталог (как sync); --global — домашние настройки агентов. Каталог вне всех
       // корней workspace получает только глобальные настройки — их и показываем
       if (positional[0] !== undefined && !existsSync(driveRoot(positional[0]))) findProject(positional[0], roots); // понятная ошибка «каталога нет»
@@ -1244,6 +1263,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
         }
         const t = projectTarget(p.abs, p.rel, machine, p.nested);
         cfg = t.cfg;
+        teamT = t;
         title = [[t.target.scope === "project" && t.target.group ? (t.target.nested ? "Цель-группа" : "Цель без git") : plain ? "Каталог без git" : "Проект", t.title], ["Каталог", p.abs], ...rootRows(p.root, p.rel), ["ОС", machine.os]];
         // Раздел корня внутри чужого места — справка с рекомендацией
         const note = branchNote(p.root, roots);
@@ -1264,6 +1284,8 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       title.unshift(["Движок miksy", slash(ENGINE)]);
       const known = loadSecrets();
       console.log(formatResolved(title, cfg, machine, known));
+      // Серверы команды (круг 12s): кто видит сам, кому miksy передаёт, кому нет и почему
+      if (teamT) for (const l of teamExplain(teamT, machine, agentsFor(machine))) console.log(l);
       // Секреты, которые skills этого места получают через miksy secret (круг 11k): имена и слой, без значений
       // Служебный каталог (явным путём) — секреты там не выдаются: строка-пояснение, а не ошибка (круг 11l)
       const service = !!abs && serviceDir(abs);
@@ -1596,6 +1618,21 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
         saveManifest(manifest);
       }
 
+      // Серверы команды без решения (круг 12s): строка и вопрос — только когда набор таких серверов проекта изменился
+      // (Enter — «решить позже» — больше не спрашивает, пока набор тот же); doctor показывает их всегда
+      // Справки «не передаю» о серверах команды (круг 12s): только новые с прошлого показа, одна строка на сервер, файл и
+      // причину — агенты и проекты списком; все — doctor и explain
+      const teamNotes = teamNotesText(freshTeamNotes(configRoot(), [...teamRun.values()].map((e) => ({ dir: e.list[0]!.dir, rel: e.list[0]!.rel || e.list[0]!.dir, notes: projectNotes(e.list) })), !("dry-run" in flags)));
+      if (teamNotes.length) console.log(`\n${teamNotes.join("\n")}`);
+      const teamAsks = [...teamRun.values()].map((e) => ({ e, x: teamPending(e.list) }));
+      const freshTeam = freshTeamAsks(configRoot(), teamAsks.map(({ e, x }) => ({ dir: e.list[0]!.dir, print: x && !x.p.declined ? x.p.fingerprint : null })), !("dry-run" in flags));
+      const teamList = teamAsks.filter(({ x }) => x && !x.p.declined && freshTeam.has(pathKey(x.p.dir)))
+        .map(({ e, x }) => ({ p: x!.p, adapter: ADAPTERS[x!.agents[0]!]!, t: e.t, adapters: x!.agents.flatMap((a) => (ADAPTERS[a] ? [ADAPTERS[a]] : [])) }));
+      if (teamList.length) {
+        console.log(`\nСерверы команды ждут решения (${teamList.length}) — это запуск команд из репо проекта: miksy передаст их агентам, которые файл команды не читают, только после «да»:`);
+        if (!("dry-run" in flags) && ask) conflicts += decideTrust(teamList, machine, manifest);
+        else console.log(`${pendingText(teamList.map((x) => x.p)).join("\n")}\n${agentNote()}`);
+      }
       // Доверие проектам с исполняемыми настройками агента: в терминале — вопрос по каждому (--yes его
       // не снимает); без терминала и в --dry-run — список и указание агенту спросить пользователя
       if (pendingTrust.size) {
@@ -1728,19 +1765,23 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       const { manifest, moves } = loadManifestMoved(machine, groups);
       saveMoves(manifest, moves);
       const secrets = loadSecrets();
-      const list: { p: PendingTrust; adapter: Adapter; t: TargetSpec }[] = [];
-      // Агент без доверия проекту (адаптер без trust): решать нечего — так и сказать, а не «настроек не от miksy нет» (круг 11r)
-      const deciding = agentsFor(machine, flags.agent).filter((a) => a.trust);
-      if (!deciding.length) {
-        console.log(`У ${agentsFor(machine, flags.agent).map((a) => a.title).join(", ")} нет доверия проекту — решать нечего.`);
-        break;
-      }
-      for (const adapter of deciding)
+      const list: { p: PendingTrust; adapter: Adapter; t: TargetSpec; adapters?: Adapter[] }[] = [];
+      const all = agentsFor(machine, flags.agent);
+      // Агент без доверия проекту (адаптер без trust): решать о доверии нечего; серверы команды (круг 12s) — у всех
+      const deciding = all.filter((a) => a.trust);
+      runAgents = new Set(all.map((a) => a.id));
+      const team = new Map<string, { t: TargetSpec; list: TeamStatus[] }>();
+      for (const adapter of all)
         for (const t of targets) {
           if (t.target.scope !== "project") continue;
           const id = targetId(adapter, t.target);
           const prev = trustState(manifest, id) ?? emptyState();
           const r = renderFor(adapter, t, machine, secrets, prev);
+          if (r.result.team) {
+            const k = fold(pathKey(t.target.dir));
+            team.set(k, { t, list: [...(team.get(k)?.list ?? []), r.result.team] });
+          }
+          if (!adapter.trust) continue;
           plan(r.result, t.target, machine, prev, false, adapter.id, otherOwners(manifest, id), trustMark(manifest, id));
           let p = r.result.trustPending;
           // Названный проект — решение можно пересмотреть, даже если оно уже есть
@@ -1753,8 +1794,14 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
           }
           if (p && (!p.declined || positional[0])) list.push({ p, adapter, t });
         }
+      // Серверы команды: без решения; названный проект — и решённые пользователем (пересмотреть)
+      for (const { t, list: statuses } of team.values()) {
+        const x = teamPending(statuses, !!positional[0]);
+        if (x && (!x.p.declined || positional[0])) list.push({ p: x.p, adapter: ADAPTERS[x.agents[0]!]!, t, adapters: x.agents.flatMap((a) => (ADAPTERS[a] ? [ADAPTERS[a]] : [])) });
+      }
       if (!list.length) {
-        console.log(positional[0] ? "Исполняемых настроек агента не от miksy нет — решение не нужно: доверие ставит sync по умолчанию." : "Решения о доверии не ждёт ни один проект.");
+        console.log(!deciding.length ? `У ${all.map((a) => a.title).join(", ")} нет доверия проекту — решать нечего.`
+          : positional[0] ? "Исполняемых настроек агента не от miksy нет — решение не нужно: доверие ставит sync по умолчанию." : "Решения о доверии не ждёт ни один проект.");
         break;
       }
       const conflicts = decideTrust(list, machine, manifest, answer);

@@ -38,7 +38,8 @@ export type ApproveAction = { kind: "approve"; abs: string; add: string[]; remov
 // id адаптера с доверием проектам (адаптер: trust)
 export type TrustAgent = string;
 // mcpjson — отдельное решение об одобрении серверов командного файла (адаптер: trust.approvals; доверие агента уже есть)
-export type DecisionKind = TrustAgent | "mcpjson";
+// teammcp — серверы команды для агентов, которые файл команды не читают (круг 12s; src/teammcp.ts): решение по серверам
+export type DecisionKind = TrustAgent | "mcpjson" | "teammcp";
 // Особенности доверия агента (null — у агента нет доверия проектам); агент с ответами пользователя в своём окне (dialog)
 // и агент с одобрением серверов командного файла (approvals)
 export const trustOf = (agent: string): TrustSpec | null => ADAPTERS[agent]?.trust ?? null;
@@ -52,7 +53,9 @@ const approvalsFiles = () => Object.values(ADAPTERS).flatMap((a) => (a.trust?.ap
 // Цель, где доверие ждёт решения пользователя (или уже отклонено): что будет выполняться; files —
 // учтённые файлы (полное содержимое — в них). mcp — у цели есть серверы .mcp.json: «да» доверию Claude
 // одобряет и их (отпечаток — только серверов)
-export type PendingTrust = { dir: string; rel: string; agent: DecisionKind; fingerprint: string; lines: string[]; files: string[]; declined?: boolean; mcp?: { fingerprint: string } };
+// team — серверы команды (agent: teammcp): имя → хеш определения, и кому miksy их передаст
+export type PendingTrust = { dir: string; rel: string; agent: DecisionKind; fingerprint: string; lines: string[]; files: string[]; declined?: boolean; mcp?: { fingerprint: string };
+  team?: { servers: Record<string, string>; to: string[] } };
 export const trustId = (file: string, key: string[]) => JSON.stringify([pathKey(file), ...key]);
 export const trustValue = (doc: any, key: string[]) => key.reduce((v, k) => v?.[k], doc);
 export function readTrust(file: string, format: "json" | "toml") {
@@ -61,7 +64,7 @@ export function readTrust(file: string, format: "json" | "toml") {
   catch { throw new Error(`${file}: конфиг доверия не разбирается — не меняю`); }
 }
 // Название решения: агент или одобрение серверов командного файла
-export const decisionTitle = (kind: DecisionKind): string => (kind === "mcpjson" ? approvalsAgent()?.trust?.approvals?.title : ADAPTERS[kind]?.title) ?? kind;
+export const decisionTitle = (kind: DecisionKind): string => (kind === "mcpjson" ? approvalsAgent()?.trust?.approvals?.title : kind === "teammcp" ? "серверы команды для других агентов" : ADAPTERS[kind]?.title) ?? kind;
 
 // ---- исполняемые настройки агента ----
 
@@ -263,7 +266,8 @@ export function executableSettings(dir: string, git: boolean, agent: TrustAgent,
 // не отзывало прежнее «да» серверам): серверы она не одобряет, miksy спросит (выпуск 0.2.1, проверка 7a, A №2)
 // folder — отпечаток папки при ответе (folderId; круг 10l): «да» доверию Claude делает ответы в окне Claude вашими только
 // в той же папке. Нет — решение прежней версии или ФС без номеров: как раньше
-type Decision = { answer: "yes" | "no"; fingerprint: string; date: string; alone?: true; folder?: string };
+// servers — решение о серверах команды (teammcp; круг 12s): имя → ответ и хеш определения, о котором спрашивали
+type Decision = { answer: "yes" | "no"; fingerprint: string; date: string; alone?: true; folder?: string; servers?: Record<string, { answer: "yes" | "no"; hash: string }> };
 type Decisions = Record<string, { rel?: string } & Partial<Record<DecisionKind, Decision>>>;
 const decisionsPath = () => slash(join(configRoot(), "local", "trust.json"));
 // Переехавшие каталоги (src/relocate.ts): решение прежнего пути — решение нового (отпечаток — от
@@ -290,6 +294,8 @@ function readDecisions(): { all: Decisions; moved: boolean } {
   return { all: out, moved };
 }
 export const loadDecisions = (): Decisions => readDecisions().all;
+// Решения пользователя о серверах команды проекта: имя → ответ и хеш (круг 12s)
+export const teamDecisions = (dir: string): Record<string, { answer: "yes" | "no"; hash: string }> => loadDecisions()[pathKey(dir)]?.teammcp?.servers ?? {};
 // sync и clean сохраняют перенос (doctor и --dry-run — нет)
 export function saveMovedDecisions(): boolean {
   const { all, moved } = readDecisions();
@@ -302,7 +308,9 @@ export function saveDecision(p: PendingTrust, answer: "yes" | "no") {
   entry.rel = p.rel;
   const date = new Date().toISOString().slice(0, 10);
   const folder = folderId(p.dir);
-  entry[p.agent] = { answer, fingerprint: p.fingerprint, date, ...(p.agent === "mcpjson" && answer === "yes" && { alone: true as const }), ...(folder && { folder }) };
+  // Серверы команды: ответ — о названных серверах, решения о других остаются
+  const servers = p.team ? { ...entry.teammcp?.servers, ...Object.fromEntries(Object.entries(p.team.servers).map(([n, hash]) => [n, { answer, hash }])) } : undefined;
+  entry[p.agent] = { answer, fingerprint: p.fingerprint, date, ...(p.agent === "mcpjson" && answer === "yes" && { alone: true as const }), ...(folder && !p.team && { folder }), ...(servers && { servers }) };
   // «Да» доверию Claude видело и серверы .mcp.json (они в списке) — одобряет и их. «Нет» отзывает и прежнее «да»
   // серверам: иначе, доверься пользователь проекту сам в окне Claude, sync одобрил бы их по старому «да» (выпуск 0.2.1,
   // A2); серверы в списке — «нет» и им (вопроса о них нет, пересмотреть — miksy trust <проект>)
@@ -322,6 +330,7 @@ export const agentNote = () => `Агенту: не подтверждай дов
 // решить позже (не запоминается)
 export function askTrust(p: PendingTrust, read: (question: string) => string | null = (q) => prompt(q)): "yes" | "no" | null {
   const what = p.agent === "mcpjson" ? `${approvalsAgent()?.trust?.approvals?.ask} в ${p.rel || p.dir}`
+    : p.team ? `Передать серверы команды (${Object.keys(p.team.servers).join(", ")}) ${p.team.to.join(", ")} в ${p.rel || p.dir}`
     : `Доверять ${decisionTitle(p.agent)} в ${p.rel || p.dir}${p.mcp ? trustOf(p.agent)?.approvals?.also ?? "" : ""}`;
   const a = read(`${what}? [y/N] (y — да; n — нет, больше не спрашивать; Enter — решить позже)`)?.trim().toLowerCase();
   if (a && /^(y|yes|д|да)$/.test(a)) return "yes";

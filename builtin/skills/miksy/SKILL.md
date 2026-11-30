@@ -165,8 +165,15 @@ miksy doctor            # проверить, что всё сошлось
 Не правь сам `enabledMcpjsonServers`/`disabledMcpjsonServers` в
 `.claude/settings.local.json` проекта и не ставь `enableAllProjectMcpServers`.
 
-Не ставь `trust: true` в слои и не правь `local/trust.json` без прямой просьбы
-пользователя.
+То же — для **серверов команды для других агентов** («Серверы команды ждут решения»:
+серверы из закоммиченного файла одного агента — `.mcp.json`, `opencode.json`,
+`.codex/config.toml`; miksy передаёт их агентам, которые этот файл не читают): это запуск
+команд из репо, решает только пользователь — `miksy trust <проект>` (`--confirm` — только
+после его «да»). Не нужны другим агентам — `import_mcp: false` в `layer.yaml` слоя
+проекта, один сервер — `exclude: [mcp.<имя>]` (с согласия пользователя).
+
+Не ставь `trust: true` и `import_mcp: all` в слои и не правь `local/trust.json` без
+прямой просьбы пользователя.
 
 ## Если уже добавлено в обход слоёв
 

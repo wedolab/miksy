@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { configRoot, hasConfig } from "./load";
-import { helperCommand, placeSlug, reasonName, scriptName } from "./launch";
+import { helperCommand, placeSlug, reasonName, scriptName, teamName } from "./launch";
 
 const KINDS = { "--bridge": "bridge" } as const;
 
@@ -36,6 +36,13 @@ export async function mcpRun(argv: string[]): Promise<number> {
   const files = (k: "stdio" | "bridge") => [join(dir, reasonName(server, k)), join(dir, `${scriptName(server, k)}${win ? ".cmd" : ".sh"}`)];
   // Без --bridge и без stdio-файлов — мост: у имени со stdio- и HTTP-вариантами флага в файле проекта нет (круг 11b-3)
   if (!flags.length && files("stdio").every((p) => mtime(p) < 0) && files("bridge").some((p) => mtime(p) >= 0)) kind = "bridge";
+  // Сервер команды проекта (круг 12s): справка запуска вместо обёртки — определение из файла команды (src/teamrun.ts).
+  // Осталась и обёртка того же имени (сервер слоя сменил командный, удаление не удалось) — верит более свежему
+  const team = join(dir, teamName(server));
+  if (!flags.length && mtime(team) >= 0 && files("stdio").every((p) => mtime(p) <= mtime(team))) {
+    const { runTeam } = await import("./teamrun");
+    return await runTeam(team, server, refuse);
+  }
   const [reason, script] = files(kind) as [string, string];
   if (mtime(reason) >= 0 && mtime(reason) >= mtime(script)) {
     let r: { why?: unknown; quiet?: unknown } = {};

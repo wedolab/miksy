@@ -440,7 +440,7 @@ export function loadLayerDir(dir: string, name: string): Layer {
   const metaPath = join(dir, "layer.yaml");
   // Форма — src/schema.ts (LAYER_FORM); ключи с ошибками в meta не попадают
   const meta = existsSync(metaPath)
-    ? checked<{ description?: unknown; exclude?: string[]; import_skills?: Layer["importSkills"]; trust?: Layer["trust"]; target?: boolean; skill_secrets?: string[] }>(yaml(metaPath), LAYER_FORM(), configRel(metaPath))
+    ? checked<{ description?: unknown; exclude?: string[]; import_skills?: Layer["importSkills"]; import_mcp?: Layer["importMcp"]; trust?: Layer["trust"]; target?: boolean; skill_secrets?: string[] }>(yaml(metaPath), LAYER_FORM(), configRel(metaPath))
     : {};
   const skillSecrets = [...new Set(meta.skill_secrets ?? [])];
   const imp = meta.import_skills;
@@ -475,6 +475,7 @@ export function loadLayerDir(dir: string, name: string): Layer {
     });
 
   return { name, dir, ...(meta.description !== undefined && { description: String(meta.description) }), exclude: meta.exclude ?? [], importSkills: imp,
+    ...(meta.import_mcp !== undefined && { importMcp: meta.import_mcp }),
     ...(meta.trust !== undefined && { trust: meta.trust as Layer["trust"] }), ...(meta.target === true && { target: true }), ...(skillSecrets.length && { skillSecrets }), instructions, skills, mcp };
 }
 
