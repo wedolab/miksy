@@ -200,7 +200,11 @@ describe("setup: команда miksy запоминает Bun", () => {
     expect(text).toContain('"C:\\Users\\Иван\\.bun\\bin\\bun.exe" --no-env-file "--config=D:/ai/miksy%%x/src/bridge.bunfig.toml" "D:/ai/miksy%%x/src/cli.ts" %*');
     expect(text).toContain("exit /b %miksy_rc%");
     expect(ourShim(text)).toBe(true);
-    expect(shimText("windows", "C:/b/bun.exe", "D:/cli.ts")).not.toContain("chcp");
+    // ASCII-пути: chcp — только на время чтения пути обёртки (быстрый путь miksy mcp, круг 12x), с возвратом
+    const ascii = shimText("windows", "C:/b/bun.exe", "D:/cli.ts");
+    expect(ascii.slice(0, ascii.indexOf(`if /i not "%~1"=="mcp"`))).not.toContain("chcp");
+    expect(ascii).toContain("if %miksy_cp% GTR 0 chcp %miksy_cp% >nul");
+    expect(ascii.slice(ascii.indexOf(":run"))).not.toContain("chcp");
     const sh = shimText("macos", "/Users/it's/.bun/bin/bun", "/w/src/cli.ts");
     expect(sh).toContain("b='/Users/it'\\''s/.bun/bin/bun'");
     expect(ourShim(sh)).toBe(true);

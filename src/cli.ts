@@ -11,4 +11,11 @@ if (process.argv[2] === "mcp" && !["off", "on"].includes(mcpArgs[0])) {
   await new Promise<void>((done) => process.stdout.write("", () => done()));
   process.exit(code);
 }
+// miksy mcp-path — скрытая команда шима Windows (круг 12x, src/mcprun.ts mcpPath): путь обёртки, которую шим выполнит сам
+if (process.argv[2] === "mcp-path") {
+  const { mcpPath } = await import("./mcprun");
+  const code = await mcpPath(process.argv.slice(3));
+  await new Promise<void>((done) => process.stdout.write("", () => done()));
+  process.exit(code);
+}
 await import("./main");

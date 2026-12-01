@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { TeamDef, TeamStatus } from "./adapter";
+import type { Adapter, TeamDef, TeamStatus } from "./adapter";
 import { writeAtomic } from "./manifest";
 import { ADAPTERS } from "./agents";
 import { pathKey, slash } from "./paths";
@@ -158,7 +158,7 @@ function whyNot(s: TeamServer, dir: string, o: PickOpts): string | null {
     // раскрывает (вход через браузер — OAuth агента — работает), остальным — нечем
     const secret = Object.entries(d.headers ?? {}).find(([k, v]) => SECRETISH.test(k) && !hasRef(v));
     if (secret) return `заголовок ${secret[0]} похож на секрет, а значение записано прямо в файле команды — miksy его в конфиг другого агента не копирует`;
-    if (httpWay(d) === "native" && (!o.teamUrl || o.teamUrl(d.url) === null))
+    if (!Object.values(d.headers ?? {}).some(hasRef) && hasRef(d.url) && (!o.teamUrl || o.teamUrl(d.url) === null))
       return `в адресе сервера переменная, а заголовка со ссылкой нет — похоже, сервер входит через браузер (OAuth). Этот агент такие переменные в адресе не раскрывает, а мост miksy входить через браузер не умеет. Если у сервера есть вход токеном, команда может передать токен заголовком (например, Authorization: Bearer \${ТОКЕН}) — тогда miksy передаст сервер и сюда`;
     return null;
   }
@@ -171,21 +171,34 @@ function whyNot(s: TeamServer, dir: string, o: PickOpts): string | null {
   return null;
 }
 
-// Как передать HTTP-сервер команды (круг 12v): plain — без ссылок, как есть; bridge — заголовок со ссылкой: мост miksy
-// (miksy mcp раскрывает ссылки из окружения агента при запуске); native — ссылка только в адресе: родной формой агента
+// Как передать HTTP-сервер команды (круг 12v): plain — без ссылок, как есть; native — родной формой агента: ссылка только в
+// адресе (агент раскрывает её сам) или заголовки со ссылками, которые агент раскрывает сам (круг 12x, Adapter.teamHeaders:
+// без моста — DESIGN §1); bridge — остальное со ссылкой в заголовке: мост miksy (miksy mcp раскрывает ссылки из окружения
+// агента при запуске)
 export type HttpWay = "plain" | "bridge" | "native";
-export const httpWay = (d: TeamDef): HttpWay =>
-  Object.values(d.headers ?? {}).some(hasRef) ? "bridge" : hasRef(d.url) ? "native" : "plain";
+type HttpForm = Pick<Adapter, "teamUrl" | "teamHeaders">;
+export const httpWay = (d: TeamDef, a: HttpForm = {}): HttpWay => {
+  if (!Object.values(d.headers ?? {}).some(hasRef)) return hasRef(d.url) ? "native" : "plain";
+  return a.teamHeaders?.(d.headers!) && (!hasRef(d.url) || (a.teamUrl?.(d.url!) ?? null) !== null) ? "native" : "bridge";
+};
 
-// Сервер слоя для рендера: запуск через miksy (stdio и HTTP мостом), url в форме агента или как есть (HTTP).
-// teamUrl — адрес со ссылками в форме агента (Adapter.teamUrl)
-export function teamItem(s: TeamServer, dir: string, teamUrl?: (url: string) => string | null): McpServer {
+// Сервер слоя для рендера: запуск через miksy (stdio и HTTP мостом), url и заголовки в форме агента или как есть (HTTP).
+// a — формы агента (Adapter.teamUrl, teamHeaders) и его id; which — поиск команды (Windows: обёртка .cmd с найденной
+// sync-ом командой, круг 12x)
+export function teamItem(s: TeamServer, dir: string, a: HttpForm & { id?: string } = {}, which?: Which): McpServer {
   const d = s.def!;
-  const way = d.url !== undefined ? httpWay(d) : null;
+  const way = d.url !== undefined ? httpWay(d, a) : null;
+  const form = way === "native" && Object.values(d.headers ?? {}).some(hasRef) ? a.teamHeaders!(d.headers!) : null;
+  const headers = form ? form.headers : d.headers;
+  const url = d.url === undefined ? undefined : way === "native" && hasRef(d.url) ? a.teamUrl?.(d.url) ?? d.url : d.url;
+  const cwd = d.cwd ? (isAbsolute(d.cwd) ? d.cwd : join(dir, d.cwd)) : dir;
+  const exe = d.command !== undefined && !hasRef(d.command) && which ? which(d.command, cwd) : null;
   return {
     name: s.name,
-    ...(d.url !== undefined && { url: way === "native" ? teamUrl?.(d.url) ?? d.url : d.url, ...(d.headers && { headers: d.headers }) }),
-    team: { source: slash(join(dir, s.file)), reader: s.reader, hash: s.hash, dir: slash(dir), env: teamVars(d), ...(way === "bridge" && { bridge: true as const }) },
+    ...(url !== undefined && { url, ...(headers && Object.keys(headers).length && { headers }) }),
+    ...(form?.raw && a.id && { agents: { [a.id]: { raw: form.raw } } }),
+    team: { source: slash(join(dir, s.file)), reader: s.reader, hash: s.hash, dir: slash(dir), env: teamVars(d), ...(way === "bridge" && { bridge: true as const }),
+      def: d, ...(exe && { exe: slash(exe) }) },
   };
 }
 

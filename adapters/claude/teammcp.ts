@@ -38,5 +38,7 @@ export function readMcpJson(text: string): TeamRead {
 // запись не разобрать
 // Claude раскрывает ${ИМЯ} и ${ИМЯ:-значение} в url .mcp.json и local scope сам — адрес как есть (круг 12v)
 export const teamUrl = (url: string): string | null => url;
+// И в заголовках (круг 12x: без моста miksy) — как есть
+export const teamHeaders = (headers: Record<string, string>) => ({ headers });
 
 export const entryDef = (d: unknown): TeamDef | null => { const r = one(d); return "why" in r ? null : r; };

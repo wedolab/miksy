@@ -31,7 +31,9 @@ export interface McpServer {
   // хеш одобренного. source — файл команды (абсолютный путь), reader — id агента, чей это файл; env — имена переменных
   // окружения, которые сервер берёт у агента (ссылки ${…} и переданные как есть)
   // bridge — HTTP с заголовком со ссылкой: мост miksy через miksy mcp (круг 12v)
-  team?: { source: string; reader: string; hash: string; dir: string; env: string[]; bridge?: true };
+  // Сервер команды проекта (круг 12s): откуда и какое одобрено; def — определение (обёртка .cmd на Windows, круг 12x),
+  // exe — команда, которую нашёл sync (её же должен найти запуск)
+  team?: { source: string; reader: string; hash: string; dir: string; env: string[]; bridge?: true; def?: import("./adapter").TeamDef; exe?: string };
 }
 
 export interface Instruction {

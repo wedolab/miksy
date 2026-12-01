@@ -135,6 +135,10 @@ export interface Adapter {
   // переменные в url сам (круг 12v: сервер без заголовков со ссылкой, вход — OAuth агента); null — эту ссылку агент не
   // раскроет. Нет метода — переменных в url агент не раскрывает
   teamUrl?(url: string): string | null;
+  // Заголовки HTTP-сервера команды со ссылками (общая форма) — в форме агента, который раскрывает переменные в заголовках
+  // сам (круг 12x: без моста miksy, DESIGN §1): headers — в обычное поле заголовков агента, raw — особые поля записи
+  // (Codex: bearer_token_env_var, env_http_headers). null — хоть одну ссылку агент не раскроет: мост. Нет метода — мост
+  teamHeaders?(headers: Record<string, string>): { headers: Record<string, string>; raw?: Record<string, unknown> } | null;
   // MCP, которые агент заводит сам для своей работы (не пользовательские) — doctor их не показывает
   internalMcp?: string[];
   // Каталоги, где агент уже работал (кандидаты в проекты помимо git-репо)

@@ -59,38 +59,38 @@ async function launch(f: { run: unknown; config: string; home: string; dir: stri
   return { out, err };
 }
 
-describe("12v: заголовок со ссылкой — мост miksy у всех получателей", () => {
+describe("12v: заголовок со ссылкой — родной формой, кто умеет (12x), иначе мост miksy", () => {
   const API = { api: { type: "http", url: `http://127.0.0.1:${PORT}/mcp`, headers: { Authorization: "Bearer ${TEAM_TOKEN}" } } };
 
-  test("запись: Codex (env_vars), opencode, Antigravity — miksy mcp; Claude из файла opencode — тоже", () => {
+  test("запись: Codex — bearer_token_env_var, opencode — {env:X}, Claude — как есть (12x); Antigravity — miksy mcp", () => {
     const w = world(["claude", "codex", "opencode", "antigravity"], API);
     w.sync();
-    expect(codex(w.app).api).toEqual({ command: "miksy", args: ["mcp", "codex", "Org/p1", "api"], env_vars: ["MIKSY_CONFIG", "TEAM_TOKEN"] });
-    expect(opencode(w.app).api).toEqual({ type: "local", command: ["miksy", "mcp", "opencode", "Org/p1", "api"] });
+    expect(codex(w.app).api).toEqual({ url: API.api.url, bearer_token_env_var: "TEAM_TOKEN" });
+    expect(opencode(w.app).api).toEqual({ type: "remote", url: API.api.url, headers: { Authorization: "Bearer {env:TEAM_TOKEN}" } });
     expect(agy(w.app).api).toEqual({ command: "miksy", args: ["mcp", "antigravity", "Org/p1", "api"] });
     expect(JSON.stringify(readFileSync(`${w.app}/.codex/config.toml`, "utf8"))).not.toContain("Bearer");
     const o = world(["claude"], { api: { type: "remote", url: `http://127.0.0.1:${PORT}/mcp`, headers: { Authorization: "Bearer {env:TEAM_TOKEN}" } } }, "opencode.json");
     o.sync();
-    expect(claudeLocal(o.home, o.app).api).toEqual({ type: "stdio", command: "miksy", args: ["mcp", "claude", "Org/p1", "api"] });
+    expect(claudeLocal(o.home, o.app).api).toEqual({ type: "http", url: API.api.url, headers: { Authorization: "Bearer ${TEAM_TOKEN}" } });
   }, 120000);
 
   test("запуск: токен из окружения доходит до сервера; нет переменной — отказ; изменённый командой — отказ", async () => {
-    const w = world(["codex"], API);
+    const w = world(["antigravity"], API);
     withShim(w);
     w.sync();
-    const ok = await launch(w, "codex", "api", { TEAM_TOKEN: TOKEN });
+    const ok = await launch(w, "antigravity", "api", { TEAM_TOKEN: TOKEN });
     expect(ok.out, ok.err).toContain('"serverInfo":{"name":"live-http"');
     expect(ok.err).not.toContain(TOKEN);
-    const bad = await launch(w, "codex", "api", { TEAM_TOKEN: "wrong-token-123" });
+    const bad = await launch(w, "antigravity", "api", { TEAM_TOKEN: "wrong-token-123" });
     expect(bad.out).toContain("HTTP 401");
     expect(bad.out).toContain("проверьте значения переменных окружения TEAM_TOKEN (их берёт сервер команды из .mcp.json)");
     expect(bad.out + bad.err).not.toContain("wrong-token-123");
     const env = { ...process.env } as Record<string, string>;
     delete env.TEAM_TOKEN;
-    const none = await launch(w, "codex", "api", {});
+    const none = await launch(w, "antigravity", "api", {});
     expect(none.out + none.err).toContain("не задана переменная окружения TEAM_TOKEN");
     put(`${w.app}/.mcp.json`, JSON.stringify({ mcpServers: { api: { ...API.api, headers: { Authorization: "Token ${TEAM_TOKEN}" } } } }));
-    const changed = await launch(w, "codex", "api", { TEAM_TOKEN: TOKEN });
+    const changed = await launch(w, "antigravity", "api", { TEAM_TOKEN: TOKEN });
     expect(changed.out + changed.err).toContain("команда проекта изменила его в .mcp.json после вашего решения");
   }, 120000);
 

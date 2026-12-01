@@ -42,3 +42,23 @@ export function readCodexToml(text: string): TeamRead {
 // Запись сервера в конфиге агента в общей форму (круг 12t: совпадение по смыслу, повтор под другим именем); null —
 // запись не разобрать
 export const entryDef = (d: unknown): TeamDef | null => { const r = one(d); return "why" in r ? null : r; };
+
+// Заголовки HTTP-сервера команды со ссылками — родной формой Codex (круг 12x, без моста): Authorization: Bearer ${X} —
+// bearer_token_env_var (Codex сам добавляет «Bearer »), заголовок целиком из переменной — env_http_headers, без ссылок —
+// http_headers. Codex берёт значения из своего окружения; значений по умолчанию (${X:-…}) и ссылки внутри текста у него
+// нет — null (мост)
+const WHOLE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const BEARER = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+export function teamHeaders(h: Record<string, string>): { headers: Record<string, string>; raw: Record<string, unknown> } | null {
+  const headers: Record<string, string> = {}, env: Record<string, string> = {};
+  let bearer: string | undefined;
+  for (const [k, v] of Object.entries(h)) {
+    const b = k.toLowerCase() === "authorization" ? v.match(BEARER) : null;
+    const w = v.match(WHOLE);
+    if (!hasRef(v)) headers[k] = v;
+    else if (b && bearer === undefined) bearer = b[1];
+    else if (w) env[k] = w[1];
+    else return null;
+  }
+  return { headers, raw: { ...(bearer && { bearer_token_env_var: bearer }), ...(Object.keys(env).length && { env_http_headers: env }) } };
+}

@@ -402,7 +402,7 @@ export function teamMcpFor(adapter: Adapter, t: TargetSpec, cfg: Resolved, machi
     os: machine.os, decisions: teamDecisions(dir), off: new Set(machine.mcpOff), canRun: (n) => placeOk && portableName(n), which: commandOn(machine.os),
     ...(adapter.teamUrl && { teamUrl: adapter.teamUrl }),
   });
-  const items = picks.filter((p) => p.state === "ok").map((p) => ({ item: teamItem(p.server, dir, adapter.teamUrl), layer: `команда: ${p.server.file}` }));
+  const items = picks.filter((p) => p.state === "ok").map((p) => ({ item: teamItem(p.server, dir, adapter, commandOn(machine.os)), layer: `команда: ${p.server.file}` }));
   // Справки «не передаю» — не в result.notes: их, новые с прошлого показа и свёрнутые по агентам и проектам, печатает
   // sync в конце (commands.ts), все — doctor и explain
   const status: TeamStatus = { dir, rel, agent: adapter.id, errors: scan.errors, notes: [...scan.errors.map((why) => ({ name: "", file: "", why })), ...notes], picks: picks.map((p) => ({ name: p.server.name, file: p.server.file, state: p.state, hash: p.server.hash, line: teamLine(p.server), ...(p.why && { why: p.why }), ...(p.layer && { layer: p.layer }),

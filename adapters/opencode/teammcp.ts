@@ -54,3 +54,11 @@ export const teamUrl = (url: string): string | null =>
   /\$\{[A-Za-z_][A-Za-z0-9_]*:-/.test(url) ? null : url.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, n: string) => `{env:${n}}`);
 
 export const entryDef = (d: unknown): TeamDef | null => { const r = one(d); return "why" in r ? null : r; };
+
+// Заголовки HTTP-сервера команды со ссылками — {env:ИМЯ} (круг 12x, без моста: opencode раскрывает их в любой строке
+// конфига); значение по умолчанию — null (мост)
+export function teamHeaders(h: Record<string, string>): { headers: Record<string, string> } | null {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(h)) { const x = teamUrl(v); if (x === null) return null; out[k] = x; }
+  return { headers: out };
+}

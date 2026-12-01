@@ -222,3 +222,12 @@ MCP и skills проверяются по init-событию `claude -p --outpu
 - Серверы в `~/.claude.json` (user scope и local scope проекта), которые завёл пользователь (`claude mcp add`): то же
   по смыслу (порядок ключей, форма записи) — miksy берёт себе; другое под тем же именем — остаётся пользователя
   (справка и `--take`); повтор сервера miksy под другим именем — справка и `--drop`. Запись в общей форме — `entryDef`.
+
+## HTTP команды с токеном без моста (круг 12x)
+
+- HTTP-сервер команды с `${X}` в заголовке (из файла opencode или Codex) Claude получает как есть: `${X}` и `${X:-…}` в
+  `headers` он раскрывает сам (`teamHeaders`), мост miksy не нужен.
+- Вживую (Windows, 2.1.x, песочница, `test/live/procs12x.ts`): `o_http` из `.opencode/opencode.json` с
+  `Bearer {env:TEAM_TOKEN}` — «✔ Connected», заголовок дошёл верным, процесса моста нет; macOS — так же. Без переменной
+  (macOS): этот сервер — «Failed to connect … HTTP 401», остальные серверы (и проекта, и `.mcp.json`) — Connected,
+  конфиг не ломается.

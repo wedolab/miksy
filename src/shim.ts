@@ -11,7 +11,14 @@ import type { Os } from "./types";
 // .cmd — ASCII, а путь с не-ASCII — под chcp 65001 с возвратом прежней страницы и кода выхода.
 // Bun — с --no-env-file и пустым конфигом движка (круг 10u-2): команду запускают в любой папке (агент — miksy mcp в
 // папке проекта), и .env и bunfig.toml (preload) этой папки не должны попасть в процесс miksy и в серверы с
-// секретами. legacy — формат до 10u-2 (без этих флагов): setup узнаёт его как свой и переписывает
+// секретами. legacy — формат до 10u-2 (без этих флагов): setup узнаёт его как свой и переписывает; "plain" — формат
+// Windows до 12x (без быстрого пути miksy mcp), тоже свой.
+// Быстрый путь miksy mcp (Windows, круг 12x): шим спрашивает путь обёртки скрытой командой miksy mcp-path (одна строка
+// «miksy-run|<путь>» в stdout; stderr подавлен — старый движок её не знает и ничего не печатает в stdout) и выполняет
+// обёртку сам — call в том же cmd.exe: рядом с сервером не остаётся Bun, код выхода — обёртки. Ответа нет или файла нет —
+// полный miksy mcp. call раскрыл бы % и удвоил ^ в пути — такие пути mcp-path не отдаёт; ! — литерал
+// (DisableDelayedExpansion). Пути Bun и движка с % ^ & ( ) < > | ! ломают строку for /f — тогда быстрого пути в шиме нет
+const FAST_OK = (s: string) => !/[%^&()<>|!"]/.test(s);
 const shq = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 export const shimConfig = (cli: string) => `${cli.slice(0, cli.lastIndexOf("/") + 1)}bridge.bunfig.toml`;
 // Те же флаги для процесса Bun с движком engine (update --finish, шаги downgrade — в каталоге пользователя);
@@ -20,7 +27,8 @@ export const engineBunArgs = (engine: string) => {
   const cfg = shimConfig(slash(join(engine, "src", "cli.ts")));
   return ["--no-env-file", ...(existsSync(cfg) ? [`--config=${cfg}`] : [])];
 };
-export function shimText(os: Os, bun: string, cli: string, legacy = false): string {
+export function shimText(os: Os, bun: string, cli: string, form: boolean | "plain" = false): string {
+  const legacy = form === true;
   const cfg = shimConfig(cli);
   if (os !== "windows") return [
     "#!/bin/sh",
@@ -34,12 +42,31 @@ export function shimText(os: Os, bun: string, cli: string, legacy = false): stri
   const c = cli.replaceAll("%", "%%");
   const flags = legacy ? "" : `--no-env-file "--config=${cfg.replaceAll("%", "%%")}" `;
   const utf8 = /[^\x00-\x7f]/.test(b + c);
+  const fast = form === false && FAST_OK(b + c);
+  const tick = "`";
   return [
     "@echo off",
-    "setlocal",
+    form === false ? "setlocal DisableDelayedExpansion" : "setlocal",
     ...(utf8 ? ["set /a miksy_cp=0", `for /f "tokens=2 delims=:." %%c in ('chcp') do set /a "miksy_cp=%%c" >nul 2>&1`, "chcp 65001 >nul"] : []),
     "rem miksy command - created by miksy setup, which also updates it",
     `if not exist "${b}" goto path`,
+    ...(fast ? [
+      `if /i not "%~1"=="mcp" goto run`,
+      // Путь обёртки может быть не-ASCII (каталог конфигурации): for читает вывод Bun (UTF-8) в кодовой странице консоли —
+      // на время чтения 65001, затем прежняя (путь уже в переменной). У шима с не-ASCII путями 65001 уже стоит
+      ...(utf8 ? [] : ["set /a miksy_cp=0", `for /f "tokens=2 delims=:." %%c in ('chcp') do set /a "miksy_cp=%%c" >nul 2>&1`, "chcp 65001 >nul"]),
+      `set "miksy_run="`,
+      // Внешние кавычки — ^": for их не считает, и его кавычки совпадают с кавычками команды (иначе "--config=…" оказался
+      // бы вне кавычек, for заменил бы = пробелом, и Bun прочёл бы bunfig.toml папки запуска); cmd /c внутри for их снимает
+      `for /f "usebackq tokens=1* delims=|" %%a in (${tick}^""${b}" ${flags}"${c}" mcp-path %* 2^>nul^"${tick}) do if "%%a"=="miksy-run" set "miksy_run=%%b"`,
+      ...(utf8 ? [] : ["if %miksy_cp% GTR 0 chcp %miksy_cp% >nul", `set "miksy_cp="`]),
+      "if not defined miksy_run goto run",
+      `if not exist "%miksy_run%" goto run`,
+      // Служебные переменные шима серверу не передаются (%…% раскрыты при разборе строки)
+      `set "miksy_run=" & set "miksy_cp=" & call "%miksy_run%"`,
+      "exit /b %errorlevel%",
+      ":run",
+    ] : []),
     `"${b}" ${flags}"${c}" %*`,
     // Код выхода — явно: exit /b без кода после setlocal возвращает 0
     utf8 ? "goto done" : "exit /b %errorlevel%",
@@ -94,7 +121,7 @@ export function ourShim(text: string): boolean {
   const cmd = text.match(/^if not exist "([^"\r\n]*)" goto path\r$/m);
   const cli = text.match(/^bun (?:--no-env-file "[^"\r\n]*" )?"([^"\r\n]*)" %\*\r$/m);
   if (!cmd || !cli) return false;
-  return [false, true].some((legacy) => text === shimText("windows", cmd[1].replaceAll("%%", "%"), cli[1].replaceAll("%%", "%"), legacy));
+  return ([false, true, "plain"] as const).some((form) => text === shimText("windows", cmd[1].replaceAll("%%", "%"), cli[1].replaceAll("%%", "%"), form));
 }
 
 
@@ -119,13 +146,15 @@ export function shimPath(home: string, os: Os, env: Record<string, string | unde
 }
 
 // Вид команды: нынешний; старый (до 10u-2 — без --no-env-file: читает .env и bunfig.toml папки запуска; или
-// прежний формат «bun из PATH»); чужая (не от miksy); нет файла
-export function shimState(path: string): "current" | "legacy" | "foreign" | "missing" {
+// прежний формат «bun из PATH»); прежний Windows (plain, до 12x: без быстрого пути miksy mcp — рядом с каждым сервером
+// проекта ждёт Bun); чужая (не от miksy); нет файла
+export function shimState(path: string): "current" | "plain" | "legacy" | "foreign" | "missing" {
   let text: string;
   try { if (!statSync(path).isFile()) return "foreign"; text = readFileSync(path, "utf8"); }
   catch { return existsSync(path) ? "foreign" : "missing"; }
   if (!ourShim(text)) return "foreign";
-  return text.includes("--no-env-file") ? "current" : "legacy";
+  if (!text.includes("--no-env-file")) return "legacy";
+  return /^setlocal\r$/m.test(text) ? "plain" : "current";
 }
 
 // Строки rc-файла оболочки, которые уже добавляют каталог в PATH: export PATH="…:$PATH", PATH=…,
@@ -159,7 +188,7 @@ export function shimNotes(home: string, os: Os, used: boolean, o: { registryPath
   if (state === "legacy") problems.push(`команда miksy (${path}) старого вида: она читает .env и bunfig.toml папки, в которой её запускают (агенты — в папке проекта), — выполните miksy setup --yes`);
   // Windows: спутник для Git Bash (круг 11m) — только при своей miksy.cmd. Нет его или он старый — проблема, если на
   // машине есть bash (иначе он никому не нужен — молчим); чужой файл — справка
-  if (os === "windows" && (state === "current" || state === "legacy")) {
+  if (os === "windows" && (state === "current" || state === "plain" || state === "legacy")) {
     const sh = shimCompanion(path);
     const s = shimState(sh);
     if (s === "foreign") info.push(`${sh} — не команда miksy: в Git Bash (MSYS2, Cygwin) по имени miksy найдётся он, а не ${path}; уберите его и выполните miksy setup --yes`);
@@ -167,6 +196,7 @@ export function shimNotes(home: string, os: Os, used: boolean, o: { registryPath
       problems.push(`в Git Bash команды miksy ${s === "missing" ? "нет" : "старого вида"} (${sh}): агенты, которые выполняют команды через Git Bash, miksy не найдут (находится только miksy.cmd) — выполните miksy update или miksy setup --yes`);
   }
   if (!used) return { problems, info };
+  if (state === "plain") info.push(`команда miksy (${path}) прежнего вида: рядом с каждым MCP-сервером проекта, который запускает ${who}, всю сессию ждёт лишний процесс Bun — выполните miksy update или miksy setup --yes`);
   if (state === "missing") problems.push(`команды miksy нет (${path}), а ею ${who} запускают MCP-серверы проектов (miksy mcp) — выполните miksy setup (создаст её)`);
   else if (state === "foreign") info.push(`${path} — не команда miksy: MCP-серверы проектов (${who}) запускаются командой miksy (miksy mcp) — уберите этот файл и выполните miksy setup --yes`);
   else {

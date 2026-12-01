@@ -11,11 +11,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, win32 } from "node:path";
 import type { RenderedFile, Target } from "./adapter";
 import { fold, pathKey, slash, realPath } from "./paths";
 import type { McpServer, Os } from "./types";
 import { BRIDGE_RESET, bridgeEnv, type Part, parts, serverSecrets } from "./vars";
+import { hasRef, TEAM_REF, teamVars } from "./teamdef";
+import type { TeamDef } from "./adapter";
 
 // Сочетание, которое этот способ доставки передать не может: сервер пропускается с сообщением
 export class DeliveryError extends Error {}
@@ -82,6 +84,18 @@ export function scriptName(server: string, kind: Kind): string {
 export const reasonName = (server: string, kind: "stdio" | "bridge") => `${scriptName(server, kind)}.json`;
 // Справка запуска сервера команды (круг 12s): что запускать — читает miksy mcp
 export const teamName = (server: string) => `${scriptName(server, "stdio")}.team.json`;
+// Обёртка .cmd сервера команды (Windows, круг 12x): её выполняет шим miksy.cmd, когда проверки miksy mcp-path пройдены
+export const teamCmdName = (server: string) => `${scriptName(server, "stdio")}.team.cmd`;
+
+// Аргументы моста сервера команды (круг 12v) после пути Bun: значения адреса и заголовков — переменными окружения моста
+// MIKSY_TEAM_URL, MIKSY_TEAM_H<i> (не аргументами: их видно в списке процессов). Общие для runTeam (src/teamrun.ts) и
+// обёртки .cmd (teamCmd)
+export function teamBridgeArgs(engine: string, server: string, found: TeamDef, rel: string, headerNames: string[]): string[] {
+  return ["--no-env-file", `--config=${join(engine, "src", "bridge.bunfig.toml")}`, join(engine, "src", "bridge.ts"), "--name", server,
+    "--label", found.url!.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[/?#][\s\S]*$/, "").replace(/^[\s\S]*@/, ""),
+    "--auth-hint", `проверьте значения переменных окружения ${teamVars(found).join(", ") || "сервера"} (их берёт сервер команды из ${rel})`,
+    "--url", "{env:MIKSY_TEAM_URL}", ...headerNames.flatMap((k, i) => ["--header", `${k}={env:MIKSY_TEAM_H${i}}`])];
+}
 // Флаг вида в команде miksy mcp; у имени со stdio- и HTTP-вариантами (anyKind) его нет — файл проекта одинаков на всех ОС
 const flag = (s: McpServer, kind: "stdio" | "bridge") => (kind === "bridge" && !s.anyKind ? ["--bridge"] : []);
 // Имена до фазы 2г-2 (без хеша): обёртки сохранённых keep-ом серверов, записанные раньше
@@ -191,6 +205,64 @@ function cmdPreamble(title: string, dir: string, names: string[], whole: Map<str
 function cmdMissing(server: string, dir: string, names: string[]): string[] {
   if (!names.length) return [];
   return [":missing", `echo miksy: нет файла секрета для MCP-сервера ${label(server)} (${names.join(", ")}) в "${cmdText(dir.replaceAll("/", "\\"), "каталог секретов")}" - выполните miksy sync 1>&2`, "exit /b 1"];
+}
+
+// Обёртка .cmd сервера команды (Windows, круг 12x): то же, что делает runTeam (src/teamrun.ts) после проверок, но без
+// Bun — её выполняет шим miksy.cmd тем же cmd.exe. Проверки (хеш одобренного, переменные заданы, команда та же, значения
+// без " и \ в конце) делает miksy mcp-path до запуска; строка «rem miksy-team <хеш>» — для какого определения записана.
+// Ссылки ${X} и ${X:-d} — сначала во временные miksy.r<i> из исходного окружения (как expandDef: все сразу), затем
+// окружение сервера и командная строка из них; временные очищаются в строке запуска (%…% уже раскрыты при её разборе).
+// %X% внутри "…" — значение не разбирается cmd (без " в нём — проверка mcp-path); отложенное раскрытие выключено — !
+// литерал (и в вызываемом .cmd, например npx.cmd, — оно ему передалось бы). Не выразить — DeliveryError (Bun, как раньше)
+export function teamCmd(server: string, t: NonNullable<McpServer["team"]>, o: { bun: string; engine: string; runDir: string }): string {
+  const d = t.def!;
+  const temps = new Map<string, number>();
+  const pre: string[] = [];
+  const text = (s: string, what: string): string => {
+    let out = "", at = 0;
+    for (const m of s.matchAll(TEAM_REF)) {
+      out += cmdText(s.slice(at, m.index), what);
+      at = m.index! + m[0].length;
+      const key = `${m[1]}\0${m[2] ?? "\u0001"}`;
+      let i = temps.get(key);
+      if (i === undefined) {
+        i = temps.size;
+        temps.set(key, i);
+        if (m[2] === undefined) pre.push(`set "miksy.r${i}=%${m[1]}%"`);
+        else pre.push(`set "miksy.r${i}=${cmdText(m[2], what)}"`, `if defined ${m[1]} set "miksy.r${i}=%${m[1]}%"`);
+      }
+      out += `%miksy.r${i}%`;
+    }
+    return out + cmdText(s.slice(at), what);
+  };
+  // Аргумент в "…": \ в конце литерала удваивается (иначе \" — кавычка для разбора аргументов программы); значение
+  // переменной с \ в конце mcp-path не пропускает
+  const arg = (s: string, what: string) => `"${text(s, what).replace(/(\\+)$/, "$1$1")}"`;
+  const lit = (s: string, what: string) => `"${cmdText(s, what).replace(/(\\+)$/, "$1$1")}"`;
+  const head = ["@chcp 65001 >nul", "@echo off", "setlocal DisableDelayedExpansion",
+    `rem Сгенерировано miksy: сервер команды ${remText(server)}. Не править - miksy sync перезапишет.`, `rem miksy-team ${t.hash}`];
+  const body: string[] = [];
+  let run: string;
+  if (d.url !== undefined) {
+    const rel = win32.relative(t.dir, t.source).replaceAll("\\", "/");
+    for (const k of BRIDGE_RESET) body.push(`set "${k}="`);
+    body.push(`set "MIKSY_TEAM_URL=${text(d.url, "адрес")}"`);
+    Object.entries(d.headers ?? {}).forEach(([k, v], i) => body.push(`set "MIKSY_TEAM_H${i}=${text(v, `заголовок ${k}`)}"`));
+    body.push(`cd /d "${cmdText(o.runDir, "каталог запуска")}" || exit /b 1`);
+    run = [cmdCommand(o.bun), ...teamBridgeArgs(o.engine, server, d, rel, Object.keys(d.headers ?? {})).map((a, i) => lit(a, `аргумент моста ${i + 1}`))].join(" ");
+  } else {
+    if (!t.exe) throw new DeliveryError(hasRef(d.command) ? "команда задана переменной окружения" : "команда не найдена при sync");
+    if (d.cwd !== undefined && hasRef(d.cwd)) throw new DeliveryError("каталог запуска задан переменной окружения");
+    for (const [k, v] of Object.entries(d.env ?? {})) {
+      if (!ENV_NAME.test(k)) throw new DeliveryError(`имя переменной окружения «${k}» недопустимо для обёртки`);
+      body.push(`set "${k}=${text(v, `env ${k}`)}"`);
+    }
+    const cwd = d.cwd ? win32.resolve(t.dir, d.cwd) : t.dir;
+    body.push(`cd /d "${cmdText(cwd.replaceAll("/", "\\"), "каталог запуска")}" || exit /b 1`);
+    run = [`"${cmdText(t.exe.replaceAll("/", "\\"), "команда")}"`, ...(d.args ?? []).map((a, i) => arg(a, `аргумент ${i + 1}`))].join(" ");
+  }
+  const clear = [...temps.values()].map((i) => `set "miksy.r${i}=" & `).join("");
+  return [...head, ...pre, ...body, `${clear}${run}`, "exit /b"].join("\r\n") + "\r\n";
 }
 
 // ---- генераторы ----
@@ -362,10 +434,24 @@ export function createLauncher(o: LaunchOptions): Launcher {
       if (o.place === undefined || !s.team) throw new DeliveryError("сервер команды — только в проекте");
       const rel = `run/${safeName(o.agent)}/${placeSlug(o.place)}/${teamName(s.name)}`;
       const t = s.team;
-      const content = JSON.stringify({ server: s.name, source: t.source, reader: t.reader, hash: t.hash, dir: t.dir }, null, 2) + "\n";
-      const clash = made.get(fold(rel));
-      if (clash && clash.mode === "own" && clash.content !== content) throw new Error(`${rel}: два разных файла получили одно имя (ошибка miksy)`);
-      made.set(fold(rel), { base: "local", path: rel, mode: "own", content });
+      // Windows (круг 12x): обёртка .cmd, которую шим выполнит сам, без Bun рядом с сервером. Не выразить в cmd — Bun ждёт
+      // сервер, как раньше (заметка)
+      let cmd: string | null = null;
+      if (win && t.def) {
+        try { cmd = teamCmd(s.name, t, { bun: o.bun, engine: o.engine, runDir: native(rel.slice(0, rel.lastIndexOf("/"))) }); }
+        catch (e) {
+          if (!(e instanceof DeliveryError)) throw e;
+          notes.push(`mcp ${s.name}: сервер команды на Windows запускается через Bun miksy, который ждёт сервер всю сессию — ${e.message}`);
+        }
+      }
+      const content = JSON.stringify({ server: s.name, source: t.source, reader: t.reader, hash: t.hash, dir: t.dir, ...(cmd !== null && t.exe && { exe: t.exe.replaceAll("/", "\\") }) }, null, 2) + "\n";
+      const one = (path: string, text: string) => {
+        const clash = made.get(fold(path));
+        if (clash && clash.mode === "own" && clash.content !== text) throw new Error(`${path}: два разных файла получили одно имя (ошибка miksy)`);
+        made.set(fold(path), { base: "local", path, mode: "own", content: text });
+      };
+      one(rel, content);
+      if (cmd !== null) one(rel.replace(/\.team\.json$/, ".team.cmd"), cmd);
       runs++;
       return { command: "miksy", args: ["mcp", o.agent, o.place, s.name] };
     },

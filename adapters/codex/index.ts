@@ -14,7 +14,7 @@ import { shimPath, shimState } from "../../src/shim";
 import { splitInstructions } from "../../src/instructions";
 import { adoptCodexTable } from "./adopt";
 import { codexTrust } from "./trust";
-import { entryDef, readCodexToml } from "./teammcp";
+import { entryDef, readCodexToml, teamHeaders } from "./teammcp";
 
 export const HEADER = (layers: string[]) =>
   `<!-- Сгенерировано miksy (слои: ${layers.join(" → ")}). Не править вручную — изменения вносить в конфигурацию miksy (слои). -->`;
@@ -81,6 +81,7 @@ export const codex: Adapter = {
   // остальные агенты, сам Codex от miksy — ничего
   teamMcp: { files: [".codex/config.toml"], read: readCodexToml },
   entryDef,
+  teamHeaders,
   httpSecrets: "helper",
   projectMcp: "portable",
   knownDirs: (machine) => Object.keys(readConfig(homePath(machine, "codex", ".codex/config.toml")).projects ?? {}),

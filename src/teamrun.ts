@@ -6,7 +6,10 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { expandDef, teamVars } from "./teamdef";
+import { expandDef, TEAM_REF, teamVars } from "./teamdef";
+import type { TeamDef } from "./adapter";
+import { handOver } from "./mcprun";
+import { teamBridgeArgs } from "./launch";
 import { ENGINE } from "./load";
 import { bridgeEnv } from "./vars";
 import { readTeamFile, teamHash, type TeamServer, type Which } from "./teammcp";
@@ -66,50 +69,83 @@ function cmdLine(argv: string[]): string | null {
 
 type Refuse = (why: string) => Promise<number>;
 
-export async function runTeam(file: string, server: string, refuse: Refuse): Promise<number> {
-  let spec: { source?: unknown; reader?: unknown; hash?: unknown; dir?: unknown };
+// Сервер команды готов к запуску: проверки пройдены (справка цела, файл команды читается, хеш — одобренный, переменные
+// заданы, команда найдена). http — мост: адрес и заголовки раскрыты; иначе — команда, аргументы, окружение, каталог
+type Ready = { hash: string; found: TeamDef; rel: string } & (
+  | { http: { url: string; headers: Record<string, string> } }
+  | { exe: string; args: string[]; env: Record<string, string | undefined>; cwd: string; exeSpec?: string }
+);
+
+const osNow = (): Os => (process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux");
+
+export function prepareTeam(file: string, server: string, envIn: Record<string, string | undefined> = process.env): { why: string } | Ready {
+  let spec: { source?: unknown; reader?: unknown; hash?: unknown; dir?: unknown; exe?: unknown };
   try { spec = JSON.parse(readFileSync(file, "utf8")); } catch { spec = {}; }
   const { source, reader, hash, dir } = spec;
   if (typeof source !== "string" || typeof reader !== "string" || typeof hash !== "string" || typeof dir !== "string")
-    return refuse(`запуск MCP-сервера ${server} записан не полностью — выполните miksy sync в папке проекта`);
+    return { why: `запуск MCP-сервера ${server} записан не полностью — выполните miksy sync в папке проекта` };
   const rel = relative(dir, source).replaceAll("\\", "/");
   let found: ReturnType<typeof readTeamFile>[string] | undefined;
   try { found = readTeamFile(reader, source, rel)[server]; }
-  catch { return refuse(`MCP-сервер ${server} из ${rel} команды проекта не запущен: файл не читается или не разбирается. Когда команда его исправит — miksy sync ${dir}`); }
-  if (!found || "why" in found) return refuse(`MCP-сервер ${server}: команда проекта убрала его из ${rel} или выключила — он не запущен. Убрать его у агента: miksy sync ${dir}`);
+  catch { return { why: `MCP-сервер ${server} из ${rel} команды проекта не запущен: файл не читается или не разбирается. Когда команда его исправит — miksy sync ${dir}` }; }
+  if (!found || "why" in found) return { why: `MCP-сервер ${server}: команда проекта убрала его из ${rel} или выключила — он не запущен. Убрать его у агента: miksy sync ${dir}` };
   if (teamHash(server, found) !== hash)
-    return refuse(`MCP-сервер ${server}: команда проекта изменила его в ${rel} после вашего решения — miksy не запускает изменённый без нового «да». Посмотреть и решить: miksy trust ${dir}`);
-  const { def, missing } = expandDef(found, process.env);
+    return { why: `MCP-сервер ${server}: команда проекта изменила его в ${rel} после вашего решения — miksy не запускает изменённый без нового «да». Посмотреть и решить: miksy trust ${dir}` };
+  const { def, missing } = expandDef(found, envIn);
   if (missing.length)
-    return refuse(`MCP-сервер ${server} (${rel} команды проекта) не запущен: не задана переменная окружения ${missing.join(", ")} — задайте её там, откуда запускаете агента, и перезапустите его`);
-  const os: Os = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
-  // HTTP с заголовком со ссылкой (круг 12v): мост miksy — stdio для агента, запросы на сервер с заголовками. Значения —
-  // окружением моста ({env:…}), не аргументами (их видно в списке процессов); прокси и TLS-переменные сбрасываются, как
-  // у обёрток моста слоёв; Bun — без .env и bunfig.toml каталога запуска
-  if (def.url !== undefined) {
+    return { why: `MCP-сервер ${server} (${rel} команды проекта) не запущен: не задана переменная окружения ${missing.join(", ")} — задайте её там, откуда запускаете агента, и перезапустите его` };
+  if (def.url !== undefined) return { hash, found, rel, http: { url: def.url, headers: def.headers ?? {} } };
+  const os = osNow();
+  const cwd = def.cwd ? resolve(dir, def.cwd) : dir;
+  const exe = resolveCommand(def.command!, cwd, os, envIn);
+  if (!exe) return { why: `MCP-сервер ${server} (${rel} команды проекта) не запущен: команды ${def.command} на этой машине нет${os === "windows" && /^bash(\.exe)?$/i.test(def.command!) ? " (нужен bash из Git for Windows; System32\\bash.exe — это WSL)" : ""}` };
+  return { hash, found, rel, exe, args: def.args ?? [], env: { ...envIn, ...(def.env ?? {}) }, cwd, ...(typeof spec.exe === "string" && { exeSpec: spec.exe }) };
+}
+
+export async function runTeam(file: string, server: string, refuse: Refuse): Promise<number> {
+  const r = prepareTeam(file, server);
+  if ("why" in r) return refuse(r.why);
+  const wait = (child: ReturnType<typeof spawn>, what: string) => {
+    for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
+    return new Promise<number>((done) => child.on("exit", (code) => done(code ?? 1)).on("error", (e) => { process.stderr.write(`miksy: ${what} ${server} не запущен: ${e.message}\n`); done(1); }));
+  };
+  if ("http" in r) {
+    // Прокси и TLS-переменные сбрасываются, как у обёрток моста слоёв
     const env: Record<string, string | undefined> = { ...process.env };
     for (const k of Object.keys(env)) if (bridgeEnv(k)) delete env[k];
-    const args = ["--no-env-file", `--config=${join(ENGINE, "src", "bridge.bunfig.toml")}`, join(ENGINE, "src", "bridge.ts"), "--name", server,
-      "--label", found.url!.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[/?#][\s\S]*$/, "").replace(/^[\s\S]*@/, ""),
-      "--auth-hint", `проверьте значения переменных окружения ${teamVars(found).join(", ") || "сервера"} (их берёт сервер команды из ${rel})`];
-    env.MIKSY_TEAM_URL = def.url;
-    args.push("--url", "{env:MIKSY_TEAM_URL}");
-    Object.entries(def.headers ?? {}).forEach(([k, v], i) => { env[`MIKSY_TEAM_H${i}`] = v; args.push("--header", `${k}={env:MIKSY_TEAM_H${i}}`); });
-    const child = spawn(process.execPath, args, { stdio: "inherit", cwd: dirname(file), env, windowsHide: true });
-    for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
-    return await new Promise<number>((done) => child.on("exit", (code) => done(code ?? 1)).on("error", (e) => { process.stderr.write(`miksy: мост MCP-сервера ${server} не запущен: ${e.message}\n`); done(1); }));
+    env.MIKSY_TEAM_URL = r.http.url;
+    Object.values(r.http.headers).forEach((v, i) => { env[`MIKSY_TEAM_H${i}`] = v; });
+    const args = teamBridgeArgs(ENGINE, server, r.found, r.rel, Object.keys(r.http.headers));
+    // macOS, Linux: мост занимает место miksy (круг 12x)
+    handOver(process.execPath, [process.execPath, ...args], env, dirname(file));
+    return await wait(spawn(process.execPath, args, { stdio: "inherit", cwd: dirname(file), env, windowsHide: true }), "мост MCP-сервера");
   }
-  const cwd = def.cwd ? resolve(dir, def.cwd) : dir;
-  const exe = resolveCommand(def.command!, cwd, os);
-  if (!exe) return refuse(`MCP-сервер ${server} (${rel} команды проекта) не запущен: команды ${def.command} на этой машине нет${os === "windows" && /^bash(\.exe)?$/i.test(def.command!) ? " (нужен bash из Git for Windows; System32\\bash.exe — это WSL)" : ""}`);
-  const env = { ...process.env, ...(def.env ?? {}) };
-  const args = def.args ?? [];
-  let child;
-  if (os === "windows" && /\.(cmd|bat)$/i.test(exe)) {
+  const { exe, args, env, cwd } = r;
+  if (osNow() === "windows" && /\.(cmd|bat)$/i.test(exe)) {
     const line = cmdLine([exe, ...args]);
-    if (line === null) return refuse(`MCP-сервер ${server} (${rel} команды проекта) не запущен: аргумент с кавычкой или переводом строки не передать через ${exe}`);
-    child = spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { stdio: "inherit", cwd, env, windowsVerbatimArguments: true, windowsHide: true });
-  } else child = spawn(exe, args, { stdio: "inherit", cwd, env, windowsHide: true });
-  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
-  return await new Promise<number>((done) => child.on("exit", (code) => done(code ?? 1)).on("error", (e) => { process.stderr.write(`miksy: MCP-сервер ${server} не запущен: ${e.message}\n`); done(1); }));
+    if (line === null) return refuse(`MCP-сервер ${server} (${r.rel} команды проекта) не запущен: аргумент с кавычкой или переводом строки не передать через ${exe}`);
+    return await wait(spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { stdio: "inherit", cwd, env, windowsVerbatimArguments: true, windowsHide: true }), "MCP-сервер");
+  }
+  handOver(exe, [exe, ...args], env, cwd);
+  return await wait(spawn(exe, args, { stdio: "inherit", cwd, env, windowsHide: true }), "MCP-сервер");
+}
+
+// Ссылки ${ИМЯ} определения (без переданных как есть — они до сервера доходят окружением)
+const refNames = (d: TeamDef) => [...new Set([d.command, d.url, d.cwd, ...(d.args ?? []), ...Object.values(d.env ?? {}), ...Object.values(d.headers ?? {})]
+  .flatMap((s) => (typeof s === "string" ? [...s.matchAll(TEAM_REF)].map((m) => m[1]) : [])))];
+
+// Windows (круг 12x, src/mcprun.ts mcpPath): обёртка .cmd сервера команды, которую шим выполнит сам, — если проверки
+// runTeam пройдены, обёртка записана для одобренного определения (строка rem с хешем), команда та же, что нашёл sync, а
+// значения переменных обёртка передаст точно (без кавычки и перевода строки — cmd разобрал бы их как текст строки, без \ в
+// конце — он экранировал бы закрывающую кавычку аргумента). Иначе null: полный miksy mcp (runTeam) с прежними текстами
+export function teamWrapper(file: string, server: string, env: Record<string, string | undefined> = process.env): string | null {
+  const r = prepareTeam(file, server, env);
+  if ("why" in r) return null;
+  const cmd = file.replace(/\.team\.json$/i, ".team.cmd");
+  let text: string;
+  try { text = readFileSync(cmd, "utf8"); } catch { return null; }
+  if (!text.includes(`\r\nrem miksy-team ${r.hash}\r\n`)) return null;
+  if ("exe" in r && (!r.exeSpec || r.exeSpec.replaceAll("/", "\\").toLowerCase() !== r.exe.replaceAll("/", "\\").toLowerCase())) return null;
+  for (const n of refNames(r.found)) { const v = env[n]; if (v !== undefined && /["\r\n]|\\$/.test(v)) return null; }
+  return cmd;
 }
