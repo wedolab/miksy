@@ -545,6 +545,11 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   if (teamNotes.length) info.push(`Серверы команды, которые не передаются другим агентам (${teamNotes.length}) — по проекту подробно: miksy explain <проект>:`, ...teamNotes.map((x) => "  " + teamNotesLine(x.rel, x.notes)));
   if (machine.skillOff?.length) info.push(`Skills, выключенные на этой машине (local/machine.yaml, skill_off; ${machine.skillOff.length}): ${machine.skillOff.join(", ")} — включить: miksy skill on <имя>`,
     ...straySkills.map((n) => `  ${n} — такого skill нет ни в одном слое: если это skill команды из репо проекта — так и задумано, иначе опечатка; снять отметку — miksy skill on ${n}`));
+  // Переменные окружения, на которые ссылаются переданные серверы команды, а в этом терминале их нет (круг 12v)
+  const unset = new Map<string, Set<string>>();
+  for (const list of teamBy.values()) for (const st of list) for (const p of st.picks) for (const v of p.unset ?? []) unset.set(v, (unset.get(v) ?? new Set()).add(`${p.name} (${st.rel || st.dir}, ${p.file})`));
+  if (unset.size) info.push(`Переменные окружения для серверов команды (${unset.size}) — в окружении этого терминала их нет; если агент запускается так же, эти серверы не запустятся:`,
+    ...[...unset].map(([v, s]) => `  ${v}: ${[...s].join(", ")}`));
   const teamNo = teamSum.flatMap((s) => s.declined);
   if (teamNo.length) info.push(`Серверы команды: вы отказались передавать их другим агентам (${teamNo.length}) — пересмотреть: miksy trust <проект>:`, ...teamNo.map((l) => "  " + l));
   if (declined.length) info.push(`Доверие отклонено пользователем (${declined.length}) — miksy его не ставит; пересмотреть: miksy trust <проект>:`,

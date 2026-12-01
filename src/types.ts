@@ -30,7 +30,8 @@ export interface McpServer {
   // (stdio) или url как есть (HTTP без ссылок); определение miksy mcp читает из файла команды при запуске и сверяет
   // хеш одобренного. source — файл команды (абсолютный путь), reader — id агента, чей это файл; env — имена переменных
   // окружения, которые сервер берёт у агента (ссылки ${…} и переданные как есть)
-  team?: { source: string; reader: string; hash: string; dir: string; env: string[] };
+  // bridge — HTTP с заголовком со ссылкой: мост miksy через miksy mcp (круг 12v)
+  team?: { source: string; reader: string; hash: string; dir: string; env: string[]; bridge?: true };
 }
 
 export interface Instruction {

@@ -49,4 +49,8 @@ export function readOpencodeConfig(text: string): TeamRead {
 
 // Запись сервера в конфиге агента в общей форму (круг 12t: совпадение по смыслу, повтор под другим именем); null —
 // запись не разобрать
+// opencode раскрывает {env:ИМЯ} в любой строке конфига; значения по умолчанию (${ИМЯ:-…}) у него нет (круг 12v)
+export const teamUrl = (url: string): string | null =>
+  /\$\{[A-Za-z_][A-Za-z0-9_]*:-/.test(url) ? null : url.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, n: string) => `{env:${n}}`);
+
 export const entryDef = (d: unknown): TeamDef | null => { const r = one(d); return "why" in r ? null : r; };

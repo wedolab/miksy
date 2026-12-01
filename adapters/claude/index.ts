@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { claudeTrust } from "./trust";
-import { entryDef, readMcpJson } from "./teammcp";
+import { entryDef, readMcpJson, teamUrl } from "./teammcp";
 import { claudeRestoreHome } from "./restore";
 import type { Adapter, RenderedFile } from "../../src/adapter";
 import { deliver, type Launcher, nativeServers } from "../../src/launch";
@@ -64,6 +64,7 @@ export const claude: Adapter = {
   // Командный .mcp.json (круг 12s): Claude читает его сам — серверы передаются агентам, которые его не читают
   teamMcp: { files: [".mcp.json"], read: readMcpJson },
   entryDef,
+  teamUrl,
 
   // Проверено вживую (2.1.310, фаза 2в): CLAUDE.md/CLAUDE.local.md/.claude/rules — из всех родительских
   // каталогов; .claude/skills — из родителей до git-корня (git-проект — только свои; одноимённый —

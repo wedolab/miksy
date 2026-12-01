@@ -210,6 +210,10 @@ MCP и skills проверяются по init-событию `claude -p --outpu
   форма у всех серверов команды, их раскрывает `miksy mcp`. headersHelper, oauth и SSE — не передаются, справка.
 - Серверы конфига opencode и `.codex/config.toml` команды Claude получает в local scope проекта:
   `{ "type": "stdio", "command": "miksy", "args": ["mcp", "claude", "<место>", "<сервер>"] }`.
+- HTTP-сервер команды с переменной только в адресе (круг 12v) Claude получает родной формой: адрес как есть, `${ИМЯ}` и
+  `${ИМЯ:-значение}` он раскрывает сам (`teamUrl`); с токеном в заголовке — мостом miksy. Вживую (12v, Windows и macOS,
+  песочница, локальная заглушка с проверкой заголовка): сервер из `.opencode/opencode.json` с `Bearer {env:TEAM_TOKEN}` —
+  «✔ Connected».
 - Вживую (2.1.319 Windows, 2.1.310 macOS; `claude mcp list`, папка настроек — песочница): серверы из `.opencode/opencode.json` и
   `.codex/config.toml` команды — «✔ Connected» (`miksy` без пути находится по PATH).
 

@@ -36,4 +36,7 @@ export function readMcpJson(text: string): TeamRead {
 
 // Запись сервера в конфиге агента в общей форму (круг 12t: совпадение по смыслу, повтор под другим именем); null —
 // запись не разобрать
+// Claude раскрывает ${ИМЯ} и ${ИМЯ:-значение} в url .mcp.json и local scope сам — адрес как есть (круг 12v)
+export const teamUrl = (url: string): string | null => url;
+
 export const entryDef = (d: unknown): TeamDef | null => { const r = one(d); return "why" in r ? null : r; };

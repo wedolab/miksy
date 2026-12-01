@@ -192,6 +192,8 @@ miksy пишет глобальные настройки opencode в `<XDG_CONFI
   opencode (переменные ссылок `${…}` доходят).
 - Вживую (2.1.4 Windows и macOS, `mcp list`): серверы `.mcp.json` (bun-заглушка и `bash scripts/…`) и
   `.codex/config.toml` команды — connected.
+- HTTP команды с переменной только в адресе (круг 12v) — родной формой: `${X}` → `{env:X}` в url (`teamUrl`); `${X:-…}`
+  opencode не понимает — справка. С токеном в заголовке — мостом miksy: вживую (12v, Windows и macOS) — connected.
 
 ## Файл настроек, сделанный вручную (круг 12t)
 

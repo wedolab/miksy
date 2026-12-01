@@ -90,7 +90,7 @@ export type UserEntry = { kind: "differs" | "field" | "dupe"; file: string; name
 // заголовков); errors — командные файлы, которые не разбираются
 // layer — передаётся по import_mcp слоя (решение пользователя не нужно)
 // notes — справки «не передаю» (сервер, файл, причина): sync показывает новые, doctor — все
-export type TeamStatus = { dir: string; rel: string; agent: string; errors: string[]; notes: { name: string; file: string; why: string }[]; picks: { name: string; file: string; state: string; hash: string; line: string; why?: string; layer?: string }[] };
+export type TeamStatus = { dir: string; rel: string; agent: string; errors: string[]; notes: { name: string; file: string; why: string }[]; picks: { name: string; file: string; state: string; hash: string; line: string; why?: string; layer?: string; unset?: string[]; vars?: string }[] };
 
 // Что агент видит сейчас из ручных конфигов — для сравнения при миграции
 export interface CurrentState {
@@ -131,6 +131,10 @@ export interface Adapter {
   // Запись сервера в конфиге агента (его родная форма) в общей форме TeamDef (круг 12t): совпадение записи пользователя
   // с записью miksy по смыслу и повтор под другим именем; null — запись не разобрать
   entryDef?(entry: unknown): TeamDef | null;
+  // Адрес HTTP-сервера команды со ссылками ${ИМЯ} / ${ИМЯ:-значение} (общая форма) — в форме агента, который раскрывает
+  // переменные в url сам (круг 12v: сервер без заголовков со ссылкой, вход — OAuth агента); null — эту ссылку агент не
+  // раскроет. Нет метода — переменных в url агент не раскрывает
+  teamUrl?(url: string): string | null;
   // MCP, которые агент заводит сам для своей работы (не пользовательские) — doctor их не показывает
   internalMcp?: string[];
   // Каталоги, где агент уже работал (кандидаты в проекты помимо git-репо)

@@ -4,7 +4,9 @@
 // пересылает POST-ом на HTTP-сервер с заголовками, значения секретов в которых читает из файлов
 // local/secrets/<ИМЯ>.
 //   bun bridge.ts --name <имя> --secrets <каталог> --url <шаблон> [--header <Имя>=<шаблон>]… [--timeout <с>]
-// Шаблон — текст с {secret:ИМЯ}. Обёртка запускает мост как `bun --no-env-file --config=<пустой>` из
+//     [--label <адрес для сообщений>] [--auth-hint <что проверить при 401/403>]
+// Шаблон — текст с {secret:ИМЯ} (файл секрета) и {env:ИМЯ} (переменная окружения моста: сервер команды, круг 12v —
+// значения раскрывает miksy mcp и передаёт окружением, не аргументами). Обёртка запускает мост как `bun --no-env-file --config=<пустой>` из
 // каталога секретов и сбрасывает прокси/TLS-переменные: .env, bunfig.toml (preload) и прокси проекта,
 // в котором агент открыл сессию, в процесс с секретами не попадают.
 // Значения секретов наружу не выходят: всё, что мост пишет в stdout и stderr (в том числе ответы
@@ -54,6 +56,7 @@ const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
 process.on("uncaughtException", (e) => fail(`внутренняя ошибка: ${text(e)}`));
 process.on("unhandledRejection", (e) => log(`внутренняя ошибка: ${text(e)}`));
 
+const ENV = /\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const fill = (tpl: string) =>
   tpl.replace(SECRET, (_, n: string) => {
     let v: string;
@@ -63,6 +66,11 @@ const fill = (tpl: string) =>
       return fail(`нет файла секрета ${n} в ${dir} — выполните miksy sync`);
     }
     values.set(n, v);
+    return v;
+  }).replace(ENV, (_, n: string) => {
+    const v = process.env[n];
+    if (v === undefined) return fail(`нет переменной окружения ${n}`);
+    if (v) values.set(n, v);
     return v;
   });
 
@@ -82,7 +90,7 @@ try {
   fail("url не разбирается");
 }
 // Адрес для сообщений — из шаблона: секрет в имени хоста не попадает в текст ошибки
-const host = urlTpl.replace(SECRET, (_, n: string) => `<secret:${n}>`).replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[/?#][\s\S]*$/, "").replace(/^[\s\S]*@/, "");
+const host = opt("--label") ?? urlTpl.replace(SECRET, (_, n: string) => `<secret:${n}>`).replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[/?#][\s\S]*$/, "").replace(/^[\s\S]*@/, "");
 
 // session — готовая сессия: от initialize агента или после полного восстановления (initialize и
 // initialized); кандидат восстановления сюда не попадает
@@ -179,7 +187,7 @@ function send(msg: any, deliver: (m: any) => void, via?: { session?: string; pro
       if (!res.ok) {
         const legacy = msg?.method === "initialize" && [404, 405].includes(res.status) ? " (устаревший транспорт HTTP+SSE мост не поддерживает)" : "";
         await drop();
-        return finish({ kind: "error", message: `HTTP ${res.status} от ${host}${res.status === 401 || res.status === 403 ? " — проверьте токен в local/secrets.env и miksy sync" : ""}${legacy}` });
+        return finish({ kind: "error", message: `HTTP ${res.status} от ${host}${res.status === 401 || res.status === 403 ? ` — ${opt("--auth-hint") ?? "проверьте токен в local/secrets.env и miksy sync"}` : ""}${legacy}` });
       }
       // Уведомление принято: ответ ему не нужен, тело (возможно, открытый поток) — в фоне
       if (id === undefined) finish({ kind: "accepted" });

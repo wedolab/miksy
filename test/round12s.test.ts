@@ -243,7 +243,8 @@ describe("12s: решения, изменения, слои", () => {
     expect(r.out).toContain("команды no-such-command-12s на этой машине нет (PATH)");
     expect(r.out).toContain("заголовок Authorization похож на секрет");
     expect(r.out).not.toContain("Bearer x");
-    expect(r.out).toContain("ссылка на переменную окружения в url или заголовке — пока не передаётся");
+    // Круг 12v: ссылка только в адресе — Codex её не раскрывает, справка о входе через браузер
+    expect(r.out).toContain("ref (.mcp.json): в адресе сервера переменная, а заголовка со ссылкой нет — похоже, сервер входит через браузер (OAuth)");
     // Повторный sync — ни одной такой строки; doctor — все, строкой на проект
     const r2 = w.sync();
     expect(r2.out, said(r2)).not.toContain("не передаёт другим агентам");

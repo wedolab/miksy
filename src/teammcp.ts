@@ -16,7 +16,7 @@ import type { TeamDef, TeamStatus } from "./adapter";
 import { writeAtomic } from "./manifest";
 import { ADAPTERS } from "./agents";
 import { pathKey, slash } from "./paths";
-import { teamVars } from "./teamdef";
+import { hasRef, teamVars } from "./teamdef";
 import { type PendingTrust, teamFiles } from "./trust";
 import type { McpServer, Os, Resolved } from "./types";
 
@@ -92,6 +92,7 @@ export type PickOpts = {
   off: Set<string>; // mcp_off машины
   canRun: (name: string) => boolean; // имя и место проекта можно передать команде miksy
   which: Which;
+  teamUrl?: (url: string) => string | null; // адрес со ссылками в форме агента (Adapter.teamUrl); нет — не раскрывает
 };
 
 // Справка о сервере команды, который агенту не передаётся: сервер, файл команды, причина (без имени агента — sync и
@@ -152,9 +153,13 @@ function whyNot(s: TeamServer, dir: string, o: PickOpts): string | null {
   const d = s.def!;
   if (!o.canRun(s.name)) return "имя сервера или путь проекта содержит знаки, которые нельзя передать команде miksy одинаково на всех ОС";
   if (d.url !== undefined) {
-    if (/\$\{/.test(d.url) || Object.values(d.headers ?? {}).some((v) => /\$\{/.test(v))) return "ссылка на переменную окружения в url или заголовке — пока не передаётся";
-    const secret = Object.keys(d.headers ?? {}).find((k) => SECRETISH.test(k));
-    if (secret) return `заголовок ${secret} похож на секрет — его значение miksy в конфиг другого агента не копирует`;
+    // HTTP (круг 12v): заголовок, похожий на секрет, со значением прямо в файле команды — не копируется; заголовок со ссылкой
+    // — мост miksy (miksy mcp раскроет и передаст при запуске); ссылка только в адресе — родной формой агента, который её
+    // раскрывает (вход через браузер — OAuth агента — работает), остальным — нечем
+    const secret = Object.entries(d.headers ?? {}).find(([k, v]) => SECRETISH.test(k) && !hasRef(v));
+    if (secret) return `заголовок ${secret[0]} похож на секрет, а значение записано прямо в файле команды — miksy его в конфиг другого агента не копирует`;
+    if (httpWay(d) === "native" && (!o.teamUrl || o.teamUrl(d.url) === null))
+      return `в адресе сервера переменная, а заголовка со ссылкой нет — похоже, сервер входит через браузер (OAuth). Этот агент такие переменные в адресе не раскрывает, а мост miksy входить через браузер не умеет. Если у сервера есть вход токеном, команда может передать токен заголовком (например, Authorization: Bearer \${ТОКЕН}) — тогда miksy передаст сервер и сюда`;
     return null;
   }
   const cmd = d.command!;
@@ -166,13 +171,21 @@ function whyNot(s: TeamServer, dir: string, o: PickOpts): string | null {
   return null;
 }
 
-// Сервер слоя для рендера: запуск через miksy (stdio) или url как есть (HTTP)
-export function teamItem(s: TeamServer, dir: string): McpServer {
+// Как передать HTTP-сервер команды (круг 12v): plain — без ссылок, как есть; bridge — заголовок со ссылкой: мост miksy
+// (miksy mcp раскрывает ссылки из окружения агента при запуске); native — ссылка только в адресе: родной формой агента
+export type HttpWay = "plain" | "bridge" | "native";
+export const httpWay = (d: TeamDef): HttpWay =>
+  Object.values(d.headers ?? {}).some(hasRef) ? "bridge" : hasRef(d.url) ? "native" : "plain";
+
+// Сервер слоя для рендера: запуск через miksy (stdio и HTTP мостом), url в форме агента или как есть (HTTP).
+// teamUrl — адрес со ссылками в форме агента (Adapter.teamUrl)
+export function teamItem(s: TeamServer, dir: string, teamUrl?: (url: string) => string | null): McpServer {
   const d = s.def!;
+  const way = d.url !== undefined ? httpWay(d) : null;
   return {
     name: s.name,
-    ...(d.url !== undefined && { url: d.url, ...(d.headers && { headers: d.headers }) }),
-    team: { source: slash(join(dir, s.file)), reader: s.reader, hash: s.hash, dir: slash(dir), env: teamVars(d) },
+    ...(d.url !== undefined && { url: way === "native" ? teamUrl?.(d.url) ?? d.url : d.url, ...(d.headers && { headers: d.headers }) }),
+    team: { source: slash(join(dir, s.file)), reader: s.reader, hash: s.hash, dir: slash(dir), env: teamVars(d), ...(way === "bridge" && { bridge: true as const }) },
   };
 }
 
@@ -233,13 +246,15 @@ export function teamSummary(statuses: TeamStatus[], how: string): { wait: string
   if (!statuses.length) return { wait, declined };
   const rel = statuses[0]!.rel || statuses[0]!.dir;
   const by = (state: string) => {
-    const names = new Map<string, string>(), agents = new Set<string>();
-    for (const st of statuses) for (const p of st.picks) if (p.state === state) { names.set(p.name, p.file); agents.add(ADAPTERS[st.agent]?.title ?? st.agent); }
-    return { names: [...names.keys()].sort(), files: [...new Set(names.values())].sort(), agents: [...agents] };
+    const names = new Map<string, string>(), agents = new Set<string>(), vars = new Map<string, string>();
+    for (const st of statuses) for (const p of st.picks) if (p.state === state) { names.set(p.name, p.file); agents.add(ADAPTERS[st.agent]?.title ?? st.agent); if (p.vars) vars.set(p.name, p.vars); }
+    // Какие переменные окружения получат серверы и куда уйдут их значения (круг 12v: осознанное «да»)
+    const sends = [...vars].sort(([a], [b]) => a.localeCompare(b)).map(([n, v]) => `${n} ${v}`);
+    return { names: [...names.keys()].sort(), files: [...new Set(names.values())].sort(), agents: [...agents], sends: sends.length ? `; ${sends.join("; ")}` : "" };
   };
   const changed = by("changed"), ask = by("ask"), no = by("no");
-  if (changed.names.length) wait.push(`${rel}: команда изменила ${changed.names.length === 1 ? "сервер" : "серверы"} ${changed.names.join(", ")} (${changed.files.join(", ")}) после вашего «да» — ${changed.agents.join(", ")} не запустят ${changed.names.length === 1 ? "его" : "их"} до нового решения: ${how}`);
-  if (ask.names.length) wait.push(`${rel}: у команды ${ask.names.length === 1 ? "сервер" : "серверы"} ${ask.names.join(", ")} в ${ask.files.join(", ")} — ${ask.agents.join(", ")} ${ask.names.length === 1 ? "его" : "их"} не видят, нужно решение: ${how}`);
+  if (changed.names.length) wait.push(`${rel}: команда изменила ${changed.names.length === 1 ? "сервер" : "серверы"} ${changed.names.join(", ")} (${changed.files.join(", ")}) после вашего «да» — ${changed.agents.join(", ")} не запустят ${changed.names.length === 1 ? "его" : "их"} до нового решения: ${how}${changed.sends}`);
+  if (ask.names.length) wait.push(`${rel}: у команды ${ask.names.length === 1 ? "сервер" : "серверы"} ${ask.names.join(", ")} в ${ask.files.join(", ")} — ${ask.agents.join(", ")} ${ask.names.length === 1 ? "его" : "их"} не видят, нужно решение: ${how}${ask.sends}`);
   if (no.names.length) declined.push(`${rel}: ${no.names.join(", ")} (${no.files.join(", ")}) — вы ответили «нет», ${no.agents.join(", ")} ${no.names.length === 1 ? "его" : "их"} не получают`);
   return { wait, declined };
 }

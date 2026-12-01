@@ -391,7 +391,9 @@ export type Delivered =
 export function deliver(s: McpServer, launch: Launcher | undefined, http: "helper" | "file" | "bridge"): Delivered {
   // Сервер команды (круг 12s): HTTP — как есть (ссылок и секретов в нём нет), stdio — запуск через miksy mcp
   if (s.team) {
-    if (s.url) return { kind: "plain", server: s };
+    // HTTP с заголовком со ссылкой (круг 12v) — мостом через miksy mcp, как stdio; остальной HTTP — как есть (адрес уже в
+    // форме агента)
+    if (s.url && !s.team.bridge) return { kind: "plain", server: s };
     if (!launch) throw new DeliveryError("сервер команды без доставки (ошибка вызова адаптера)");
     return { kind: "stdio", ...launch.team(s), portable: true };
   }

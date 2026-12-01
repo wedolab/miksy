@@ -21,6 +21,12 @@ export function teamVars(d: TeamDef): string[] {
   for (const s of strings(d)) for (const m of s.matchAll(TEAM_REF)) out.add(m[1]);
   return [...out].sort();
 }
+// Переменные, без которых сервер не запустится: ссылки без значения по умолчанию (круг 12v: doctor)
+export function requiredVars(d: TeamDef): string[] {
+  const out = new Set<string>();
+  for (const s of strings(d)) for (const m of s.matchAll(TEAM_REF)) if (m[2] === undefined) out.add(m[1]);
+  return [...out].sort();
+}
 // Есть ли ссылки в строке
 export const hasRef = (s: string | undefined) => !!s && /\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/.test(s);
 
