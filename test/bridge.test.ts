@@ -72,8 +72,10 @@ describe("мост: безопасность", () => {
   test("редирект не выполняется: секретный заголовок не уходит на другой origin, на запрос — ошибка", async () => {
     const b = box();
     const got: (string | null)[] = [];
-    const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) { got.push(req.headers.get("x-api-key")); return Response.json(listResult(2)); } });
-    const main = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+ got.push(req.headers.get("x-api-key")); return Response.json(listResult(2)); } });
+    const main = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       if (body?.method === "initialize") return Response.json(initResult(body.id));
       if (body?.id === undefined) return new Response(null, { status: 202 });
@@ -83,7 +85,7 @@ describe("мост: безопасность", () => {
       const path = b.bridge({ name: "r", url: `http://127.0.0.1:${main.port}/mcp`, headers: { "X-Api-Key": secretRef("TOK") } });
       const r = await run(path, [init, inited, list(2)]);
       expect(got).toEqual([]);
-      expect(r.byId(2)?.error?.message).toContain("редирект");
+      expect(r.byId(2)?.error?.message).toContain("перенаправляет");
       expect(r.out + r.err).not.toContain(TOK);
     } finally { main.stop(true); other.stop(true); }
   }, 30000);
@@ -92,7 +94,8 @@ describe("мост: безопасность", () => {
     const b = box();
     let proxied = 0;
     const proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() { proxied++; return new Response("proxy", { status: 502 }); } });
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       if (body?.id === undefined) return new Response(null, { status: 202 });
       return Response.json(body.method === "initialize" ? initResult(body.id) : listResult(body.id));
@@ -117,7 +120,8 @@ describe("мост: безопасность", () => {
 
   test("обрыв SSE при секрете в URL: значения нет в stdout/stderr, на запрос — ошибка", async () => {
     const b = box();
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       if (body?.id === undefined) return new Response(null, { status: 202 });
       if (body.method === "initialize") return Response.json(initResult(body.id));
@@ -161,7 +165,8 @@ describe("мост: ответ на каждый запрос", () => {
   test("открытый SSE после ответа: барьер initialize снимает ответ, поток не блокирует запросы; EOF — выход и DELETE с версией протокола", async () => {
     const b = box();
     const seen: { method?: string; http: string; version: string | null }[] = [];
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = req.method === "POST" ? await req.json().catch(() => null) : null;
       seen.push({ method: body?.method, http: req.method, version: req.headers.get("mcp-protocol-version") });
       if (req.method === "DELETE") return new Response(null, { status: 200 });
@@ -186,7 +191,8 @@ describe("мост: ответ на каждый запрос", () => {
     const b = box();
     let inits = 0;
     let initialized = 0;
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       const sid = req.headers.get("mcp-session-id");
       if (body?.method === "initialize") { inits++; return Response.json(initResult(body.id), { headers: { "mcp-session-id": `s${inits}` } }); }
@@ -207,13 +213,13 @@ describe("мост: ответ на каждый запрос", () => {
     } finally { server.stop(true); }
   }, 30000);
 
-  test("202 на запрос с id — ошибка JSON-RPC (GET-поток мост не поддерживает); уведомление — молча", async () => {
+  test("202 на запрос с id без потока сообщений сервера — ошибка JSON-RPC; уведомление — молча", async () => {
     const b = box();
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() { return new Response(null, { status: 202 }); } });
     try {
       const path = b.bridge({ name: "a", url: `http://127.0.0.1:${server.port}/mcp`, headers: { Authorization: `Bearer ${secretRef("TOK")}` } });
       const r = await run(path, [init, inited]);
-      expect(r.byId(1)?.error?.message).toContain("GET-поток");
+      expect(r.byId(1)?.error?.message).toContain("ответ пришёл бы в отдельном потоке сообщений сервера, а сервер его не открыл");
       expect(r.msgs.length).toBe(1);
     } finally { server.stop(true); }
   }, 30000);

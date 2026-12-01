@@ -82,7 +82,8 @@ function agent(path: string, args: string[] = []) {
 describe("Г4: мост — уведомления и восстановление сессии", () => {
   test("notifications/initialized с открытым SSE-ответом не держит следующие запросы", async () => {
     const make = box();
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       if (req.method === "DELETE") return new Response(null, { status: 200 });
       if (body?.method === "initialize") return Response.json(initResult(body.id), { headers: { "mcp-session-id": "s1" } });
@@ -103,7 +104,8 @@ describe("Г4: мост — уведомления и восстановлени
     const make = box();
     let inits = 0, ready = false;
     const log: string[] = [];
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       const sid = req.headers.get("mcp-session-id");
       if (req.method === "DELETE") return new Response(null, { status: 200 });
@@ -140,7 +142,8 @@ describe("Г4: мост — уведомления и восстановлени
   test("неудачное восстановление не кешируется навсегда: следующий 404 после паузы — новая попытка", async () => {
     const make = box();
     let inits = 0;
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       const sid = req.headers.get("mcp-session-id");
       if (req.method === "DELETE") return new Response(null, { status: 200 });
@@ -170,7 +173,8 @@ describe("Г4: мост — уведомления и восстановлени
 describe("Г5: мост — маскировка без порчи JSON-RPC", () => {
   test("числовой id, совпавший с секретом, не меняется; короткое значение в строке ответа маскируется", async () => {
     const make = box({ NUM: "1234", PIN: "abc", TOK: "tok_A1b2-C3d4.E5f6_G7h8" });
-    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
+
       const body = await req.json().catch(() => null);
       if (req.method === "DELETE") return new Response(null, { status: 200 });
       if (body?.method === "initialize") return Response.json(initResult(body.id));

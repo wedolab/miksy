@@ -1,5 +1,6 @@
 // Заглушка Streamable HTTP MCP для живых проверок (bun).
-// bun stub-http.ts --port <порт> --log <файл> --expect-sha <sha256[0:12] ожидаемого "Bearer <токен>"> [--key-sha <sha256[0:12] параметра key>]
+// bun stub-http.ts --port <порт> --log <файл> --expect-sha <sha256[0:12] ожидаемого "Bearer <токен>"> [--key-sha <sha256[0:12] параметра key>] [--stream]
+// --stream (круг 12w): GET открывает поток сообщений сервера и через 1,5 с шлёт notifications/tools/list_changed
 // Значения заголовка и параметра не пишет: только наличие, длину, sha256[0:12], совпадение.
 import { appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -9,6 +10,7 @@ const port = Number(arg("--port", "4711"));
 const logFile = arg("--log");
 const expect = arg("--expect-sha");
 const keySha = arg("--key-sha");
+const stream = process.argv.includes("--stream");
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex").slice(0, 12);
 const log = (o: object) => { if (logFile) appendFileSync(logFile, JSON.stringify({ t: Date.now(), ...o }) + "\n"); };
 
@@ -25,6 +27,16 @@ Bun.serve({
     log({ ev: "http", m: req.method, path: url.pathname, rpc: method, auth: a, ...(k && { key: k }), ua: (req.headers.get("user-agent") ?? "").slice(0, 60) });
     if (url.pathname.startsWith("/.well-known")) return new Response("not found", { status: 404 });
     if (!a.present || !(a as any).ok || (keySha && url.pathname === "/u" && !k?.ok)) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401, headers: { "content-type": "application/json" } });
+    if (req.method === "GET" && stream) {
+      const enc = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(c) {
+          log({ ev: "stream-open" });
+          setTimeout(() => { try { c.enqueue(enc.encode(`id: 1\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" })}\n\n`)); log({ ev: "list-changed-sent" }); } catch { /* поток закрыт */ } }, 1500);
+        },
+        cancel() { log({ ev: "stream-closed" }); },
+      }), { headers: { "content-type": "text/event-stream" } });
+    }
     if (req.method === "GET") return new Response("method not allowed", { status: 405 });
     if (req.method === "DELETE") return new Response(null, { status: 200 });
     if (!body || body.id === undefined) return new Response(null, { status: 202 });

@@ -3,7 +3,9 @@
 // локальная HTTP-заглушка с проверкой заголовка (test/live/stub-http.ts), настоящие miksy sync / trust --confirm, затем
 // агенты: Codex (app-server mcpServerStatus/list), opencode (mcp list), Claude (mcp list), Antigravity (mcp list). Настоящие
 // конфиги агентов и miksy не читаются и не меняются. Не входит в bun test.
-//   bun test/live/teammcp12v.ts [claude,codex,opencode,antigravity]
+//   bun test/live/teammcp12v.ts [claude,codex,opencode,antigravity] [stream]
+// stream (круг 12w): заглушка открывает поток сообщений сервера (GET) и через 1,5 с шлёт tools/list_changed — проверка,
+// что мост открыл поток и агент получил уведомление (перезапросил tools/list)
 // p1: .mcp.json — h_api (Authorization: Bearer ${TEAM_TOKEN}); .opencode/opencode.json — o_api (Bearer {env:TEAM_TOKEN})
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -16,6 +18,8 @@ const ENGINE = resolve(import.meta.dir, "..", "..").replaceAll("\\", "/");
 const CLI = `${ENGINE}/src/cli.ts`;
 const BUN = process.execPath.replaceAll("\\", "/");
 const agents = (process.argv[2] ?? "claude,codex,opencode,antigravity").split(",");
+const streamMode = process.argv[3] === "stream";
+let codexMark = 0;
 const TOKEN = "tok-live-12v-Zq9";
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex").slice(0, 12);
 const PORT = 4860;
@@ -66,7 +70,17 @@ put(`${p1}/.opencode/opencode.json`, JSON.stringify({ $schema: "https://opencode
 git(p1, "add", ".");
 git(p1, "commit", "-q", "-m", "team");
 
-const server = Bun.spawn([process.execPath, `${ENGINE}/test/live/stub-http.ts`, "--port", String(PORT), "--log", `${logs}/http.jsonl`, "--expect-sha", sha(`Bearer ${TOKEN}`)], { stdout: "ignore", stderr: "ignore" });
+const server = Bun.spawn([process.execPath, `${ENGINE}/test/live/stub-http.ts`, "--port", String(PORT), "--log", `${logs}/http.jsonl`, "--expect-sha", sha(`Bearer ${TOKEN}`), ...(streamMode ? ["--stream"] : [])], { stdout: "ignore", stderr: "ignore" });
+// Поток (круг 12w): с какого места журнала заглушки смотреть — открыт ли поток, ушло ли уведомление, перезапросил ли агент
+const streamCheck = (who: string, from: number) => {
+  if (!streamMode) return;
+  const ev = httpLog().slice(from);
+  const sent = ev.findIndex((e) => e.ev === "list-changed-sent");
+  const opened = ev.some((e) => e.ev === "stream-open") && ev.some((e) => e.ev === "http" && e.m === "GET" && e.auth?.ok);
+  const refetched = sent >= 0 && ev.slice(sent).some((e) => e.ev === "http" && e.rpc === "tools/list");
+  record(`${who}: мост открыл поток сообщений сервера (GET с токеном)`, opened);
+  record(`${who}: уведомление tools/list_changed отправлено в поток и агент перезапросил tools/list`, sent < 0 ? null : refetched, { sent: sent >= 0, refetched });
+};
 for (let i = 0; i < 50 && !httpLog().some((e) => e.ev === "listen"); i++) Bun.sleepSync(100);
 
 try {
@@ -81,6 +95,7 @@ try {
 
   if (agents.includes("codex")) {
     const before = authed();
+    codexMark = httpLog().length;
     const p = Bun.spawn(["codex", "app-server"], { cwd: p1, env: { ...env(), PWD: p1 }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     const pending = new Map<number, (v: any) => void>();
     let id = 0;
@@ -108,13 +123,16 @@ try {
     if (h) record("Codex: h_api — инструмент http_auth_ok", Object.keys(h.tools ?? {}).includes("http_auth_ok"), { status: h.runtimeStatus ?? h.status, err: h.toolsError });
     else record("Codex: сервер поднят мостом с токеном (журнал заглушки)", authed() > before ? true : null, { initialize_with_token: authed() - before, list: list.length });
   }
+  if (agents.includes("codex")) streamCheck("Codex", codexMark);
   if (agents.includes("opencode")) {
+    const mark = httpLog().length;
     let text = "";
     try {
       for (let i = 0; i < 3 && !/h_api/.test(text); i++) { const r = run(["opencode", "mcp", "list"], p1); text = strip(r.out + r.err); if (!/h_api/.test(text)) await Bun.sleep(3000); }
     } finally { run(["opencode", "service", "stop"], p1, 60000); }
     const line = text.split("\n").find((l) => /\bh_api\b/.test(l))?.trim() ?? "absent";
     record("opencode: h_api connected", /connected/i.test(line) && !/fail|error|disconnected/i.test(line), line);
+    streamCheck("opencode", mark);
   }
   if (agents.includes("claude")) {
     const text = strip(run(["claude", "mcp", "list"], p1).out);

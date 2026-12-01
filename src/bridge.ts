@@ -21,10 +21,13 @@
 // оборванный поток, таймаут, 202/204). 404 на запрос с сессией — восстановление: повторный initialize с
 // параметрами агента и notifications/initialized; новая сессия публикуется только после обоих, запросы
 // старой сессии (в том числе поздние 404) ждут его; неудачное восстановление повторяется не чаще RETRY.
-// Не поддерживается: редиректы (не выполняются — секретные заголовки уходят только на адрес из слоя);
-// отдельный GET-поток сервера — мост его не открывает: уведомления и запросы сервера вне ответа на
-// POST до агента не доходят, а 202/204 на запрос с id — ошибка JSON-RPC; устаревший транспорт
-// HTTP+SSE (2024-11-05) — ошибка на initialize.
+// Поток сообщений сервера (GET, круг 12w): после notifications/initialized (и после восстановления сессии) мост
+// открывает GET с Accept: text/event-stream и сессией; сообщения потока — агенту (уведомления, запросы сервера: ответы
+// агента уходят POST-ом, как любые его сообщения). 405 — сервер поток не даёт: тихо без него. Обрыв — переподключение с
+// Last-Event-ID через паузу (retry сервера или 1 с, растёт до 30 с); 5 обрывов подряд без единого события — без потока,
+// одной строкой. 404 — общее восстановление сессии. Ответ на запрос, принятый 202/204, — ждём в потоке (до timeout).
+// Не поддерживается: редиректы (не выполняются — секретные заголовки уходят только на адрес из настроек);
+// устаревший транспорт HTTP+SSE (2024-11-05) — ошибка на initialize с подсказкой.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { maskText, maskValue, type Values } from "./mask";
@@ -105,8 +108,9 @@ const error = (id: unknown, message: string) => {
   log(message);
 };
 
-// SSE: события разделены пустой строкой, data: строки события склеиваются через \n
-async function readSse(body: ReadableStream<Uint8Array>, onMessage: (m: unknown) => void) {
+// SSE: события разделены пустой строкой, data: строки события склеиваются через \n; поля id: и retry: — onField (поток
+// сообщений сервера: Last-Event-ID и пауза переподключения)
+async function readSse(body: ReadableStream<Uint8Array>, onMessage: (m: unknown) => void, onField?: (name: "id" | "retry", value: string) => void) {
   const dec = new TextDecoder();
   let buf = "";
   let data: string[] = [];
@@ -128,6 +132,8 @@ async function readSse(body: ReadableStream<Uint8Array>, onMessage: (m: unknown)
       buf = buf.slice(buf[i] === "\r" ? i + 2 : i + 1);
       if (line === "") flush();
       else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      else if (line.startsWith("id:")) onField?.("id", line.slice(3).replace(/^ /, ""));
+      else if (line.startsWith("retry:")) onField?.("retry", line.slice(6).trim());
     }
   }
   flush();
@@ -174,7 +180,7 @@ function send(msg: any, deliver: (m: any) => void, via?: { session?: string; pro
       const drop = () => res.body?.cancel().catch(() => {});
       if ((res.status >= 300 && res.status < 400) || res.type === "opaqueredirect") {
         await drop();
-        return finish({ kind: "error", message: `${host} ответил редиректом (HTTP ${res.status}) — мост редиректы не выполняет: секретные заголовки уходят только на адрес из слоя; исправьте url в слое` });
+        return finish({ kind: "error", message: redirected(res) });
       }
       if (res.status === 404 && sent && msg?.method !== "initialize") {
         await drop();
@@ -182,10 +188,18 @@ function send(msg: any, deliver: (m: any) => void, via?: { session?: string; pro
       }
       if (res.status === 202 || res.status === 204) {
         await drop();
-        return finish(id === undefined ? { kind: "accepted" } : { kind: "error", message: `${host} ответил ${res.status} без ответа на запрос — ответ пришёл бы по отдельному GET-потоку, его мост не поддерживает` });
+        if (id === undefined) return finish({ kind: "accepted" });
+        // Ответ придёт в потоке сообщений сервера (круг 12w): ждём его там, пока не истечёт timeout
+        if (!streaming) return finish({ kind: "error", message: `${host} ответил ${res.status} без ответа на запрос — ответ пришёл бы в отдельном потоке сообщений сервера, а сервер его не открыл` });
+        const key = JSON.stringify(id);
+        await new Promise<void>((settle) => {
+          waiters.set(key, () => { finish({ kind: "answer" }); settle(); });
+          ctl.signal.addEventListener("abort", () => { waiters.delete(key); settle(); });
+        });
+        return finish({ kind: "error", message: `${host} принял запрос (HTTP ${res.status}), но ответа в потоке сообщений сервера не прислал за ${timeout / 1000} с` });
       }
       if (!res.ok) {
-        const legacy = msg?.method === "initialize" && [404, 405].includes(res.status) ? " (устаревший транспорт HTTP+SSE мост не поддерживает)" : "";
+        const legacy = msg?.method === "initialize" && [404, 405].includes(res.status) ? " — похоже, сервер на устаревшем транспорте HTTP+SSE (2024-11-05), мост miksy его не поддерживает; если у сервера есть адрес Streamable HTTP (обычно …/mcp), укажите его" : "";
         await drop();
         return finish({ kind: "error", message: `HTTP ${res.status} от ${host}${res.status === 401 || res.status === 403 ? ` — ${opt("--auth-hint") ?? "проверьте токен в local/secrets.env и miksy sync"}` : ""}${legacy}` });
       }
@@ -215,6 +229,81 @@ function send(msg: any, deliver: (m: any) => void, via?: { session?: string; pro
   });
 }
 
+// Перенаправление: куда (только хост, без пути и параметров) и почему мост туда не идёт
+function redirected(res: Response): string {
+  let to = "";
+  try { to = new URL(res.headers.get("location") ?? "", url).host; } catch { /* без адреса */ }
+  return `${host} перенаправляет${to ? ` на ${maskText(to, known())}` : ""} (HTTP ${res.status}) — мост по перенаправлениям не ходит, чтобы секретные заголовки не ушли на другой адрес; укажите в настройках сервера (слой или файл команды) конечный адрес`;
+}
+
+// ---- поток сообщений сервера (GET; круг 12w) ----
+// streaming — поток открыт (ответ сервера получен); waiters — запросы, принятые 202/204: их ответ придёт в потоке
+let streaming = false;
+let streamSession: string | undefined;
+let streamCtl: AbortController | null = null;
+let closing = false;
+const waiters = new Map<string, () => void>();
+// Предел переподключений: обрывов подряд без единого события; пауза — retry сервера или 1 с, растёт до 30 с
+const STREAM_FAILS = 5;
+const fromStream = (m: any) => {
+  out(m);
+  const w = m?.method === undefined && m?.id !== undefined ? waiters.get(JSON.stringify(m.id)) : undefined;
+  if (w) { waiters.delete(JSON.stringify(m.id)); w(); }
+};
+function startStream() {
+  if (closing || !session || streamSession === session) return;
+  streamCtl?.abort();
+  streamSession = session;
+  void runStream(session);
+}
+async function runStream(s: string) {
+  let fails = 0, last: string | undefined, pause = 1000;
+  while (!closing && session === s) {
+    const ctl = new AbortController();
+    streamCtl = ctl;
+    let events = 0;
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        redirect: "manual",
+        signal: ctl.signal,
+        headers: { ...headers, accept: "text/event-stream", "mcp-session-id": s, ...(protocol && { "mcp-protocol-version": protocol }), ...(last && { "last-event-id": last }) },
+      });
+      const drop = () => res.body?.cancel().catch(() => {});
+      // 405 — сервер поток не даёт: это нормально, тихо без него
+      if (res.status === 405) { await drop(); return; }
+      if (res.status === 404) {
+        await drop();
+        const why = await renew(s);
+        if (why) log(`поток сообщений сервера: ${why}`);
+        return;
+      }
+      if ((res.status >= 300 && res.status < 400) || res.type === "opaqueredirect") { await drop(); log(`поток сообщений сервера: ${redirected(res)}`); return; }
+      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("text/event-stream") || !res.body) {
+        await drop();
+        log(`поток сообщений сервера ${host}: ${res.ok ? `не SSE (${res.headers.get("content-type") || "без content-type"})` : `HTTP ${res.status}`} — работаю без него`);
+        return;
+      }
+      streaming = true;
+      await readSse(res.body, (m) => { events++; fromStream(m); }, (name, value) => {
+        if (name === "id") last = value;
+        else if (/^\d+$/.test(value)) pause = Math.max(100, Number(value));
+      });
+    } catch {
+      if (closing || ctl.signal.aborted) return;
+    } finally {
+      if (streamCtl === ctl) streaming = false;
+    }
+    if (closing || session !== s) return;
+    fails = events ? 0 : fails + 1;
+    if (fails >= STREAM_FAILS) {
+      log(`поток сообщений сервера ${host} обрывается (${fails} раз подряд) — больше не переподключаюсь; ответы на запросы идут как обычно`);
+      return;
+    }
+    await Bun.sleep(Math.min(30000, pause * Math.max(1, fails)));
+  }
+}
+
 // Сессия истекла (404): одно восстановление на истёкшую сессию — повторный initialize без сессии и
 // notifications/initialized с сессией-кандидатом; готовой она становится только после обоих. Все
 // запросы этой сессии, включая поздние 404, присоединяются к текущему восстановлению. Неудача не
@@ -242,6 +331,7 @@ function renew(stale: string): Promise<string | null> {
     if (n.kind === "error") return `повторная инициализация ${host}: ${n.message}`;
     session = r.session;
     protocol = version;
+    startStream();
     return null;
   })();
   renewing = { stale, done };
@@ -269,6 +359,8 @@ async function forward(msg: any) {
       if (r.kind === "gone") r = { kind: "error", message: `HTTP 404 от ${host}: сессия не восстановилась` };
     }
     if (r.kind === "error") error(id, r.message);
+    // Сессия готова — поток сообщений сервера (круг 12w)
+    else if (msg?.method === "notifications/initialized") startStream();
   } catch (e) {
     error(id, `внутренняя ошибка: ${text(e)}`);
   }
@@ -304,6 +396,8 @@ for await (const chunk of Bun.stdin.stream()) {
 if (buf.trim()) handle(buf.trim());
 // Агент закрыл stdin: незавершённым запросам — не дольше GRACE, затем отмена и конец сессии
 await Promise.race([Promise.allSettled([...pending]), Bun.sleep(GRACE)]);
+closing = true;
+streamCtl?.abort();
 for (const c of active) c.abort();
 if (session)
   await fetch(url, {
