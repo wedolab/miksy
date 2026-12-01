@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Вход команды miksy. miksy mcp — запуск MCP-сервера агентом (src/mcprun.ts): быстрый путь без загрузки
 // остальных команд, он стоит в начале каждого такого сервера
-// miksy mcp off|on [<имя>] — выключить сервер на этой машине (обычная команда, src/commands.ts; лишний аргумент —
+// miksy mcp off|on [<имя>] [<путь>] — выключить сервер на этой машине или в проекте (обычная команда, src/commands.ts; лишний аргумент —
 // её ошибка). У запуска агентом первый аргумент — агент (агентов off и on нет), сервер off или on — третий
 const mcpArgs = process.argv.slice(3).filter((a) => !a.startsWith("--"));
 if (process.argv[2] === "mcp" && !["off", "on"].includes(mcpArgs[0])) {

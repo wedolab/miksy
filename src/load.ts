@@ -111,7 +111,7 @@ export function loadMachine(root = configRoot()): Machine {
   const path = join(root, "local", "machine.yaml");
   if (!existsSync(path)) throw new Error(`Нет ${path}. Машина ещё не настроена — запусти: bun src/cli.ts setup`);
   // Форма (vars, agents, trust, mcp_off) — src/schema.ts; workspace разбирает parseRoots
-  const m = checked<{ workspace?: unknown; vars?: Record<string, unknown>; agents?: string[]; trust?: Machine["trust"]; mcp_off?: string[]; agent_dirs?: Record<string, string> }>(yaml(path), MACHINE_FORM(), configRel(path, root));
+  const m = checked<{ workspace?: unknown; vars?: Record<string, unknown>; agents?: string[]; trust?: Machine["trust"]; mcp_off?: string[]; skill_off?: string[]; agent_dirs?: Record<string, string> }>(yaml(path), MACHINE_FORM(), configRel(path, root));
   const roots = parseRoots(m.workspace, slash(path), ledgerRoots(root));
   const home = slash(homeDir());
   // Папки настроек агентов (круг 12m): local/machine.yaml agent_dirs, постоянная переменная (Windows) или окружение
@@ -131,6 +131,7 @@ export function loadMachine(root = configRoot()): Machine {
     ...(m.agents && { agents: [...new Set(m.agents.map(agentId))] }),
     ...(m.trust && { trust: m.trust }),
     ...(Array.isArray(m.mcp_off) && m.mcp_off.length && { mcpOff: [...new Set(m.mcp_off as string[])] }),
+    ...(Array.isArray(m.skill_off) && m.skill_off.length && { skillOff: [...new Set(m.skill_off as string[])] }),
   };
 }
 
@@ -850,4 +851,22 @@ export function findProject(path: string, workspace: string | Root[]): Project {
   }
   const abs = existsSync(join(dir, ".git")) ? dir : start;
   return { abs, rel: treeJoin(at.root.tree, slash(relative(ws, abs))), nested: containsProjects(abs), root: at.root };
+}
+
+// Имена skills во всех слоях конфигурации (каталоги skills/<имя>/SKILL.md), в том числе не подключённых в map.yaml: для
+// doctor — есть ли имя из skill_off где-нибудь в слоях (круг 12u)
+export function allLayerSkillNames(root = configRoot()): string[] {
+  const out = new Set<string>();
+  const walk = (dir: string) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      if (e.name === "skills") {
+        try { for (const s of readdirSync(join(dir, e.name))) if (existsSync(join(dir, e.name, s, "SKILL.md"))) out.add(s); } catch { /* нет доступа */ }
+      } else if (!LAYER_PARTS.has(e.name)) walk(join(dir, e.name));
+    }
+  };
+  walk(join(root, "layers"));
+  return [...out];
 }

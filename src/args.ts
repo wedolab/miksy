@@ -56,11 +56,13 @@ export const COMMANDS: Record<string, Spec> = {
   // secret <ИМЯ> — значение в трубу; --show — человеку в терминал
   secret: { valued: ["line", "env"], bool: ["show"], positional: [1, 1], tail: true },
   target: { bool: ["remove", "dry-run"], positional: [0, 1] },
-  // skill off|on <имя> [<путь>] — отключить skill в проекте и включить снова (круг 12r)
+  // skill off|on [<имя>] [<путь проекта>] — без пути на этой машине, с путём в проекте (круги 12r, 12u)
   skill: {
-    bool: ["dry-run"], positional: [2, 3],
+    bool: ["dry-run"], positional: [1, 3],
     check: (f, p) => {
-      if (p[0] !== "off" && p[0] !== "on") throw new UsageError("использование: miksy skill off <имя> [<путь проекта>]  |  miksy skill on <имя> [<путь проекта>]");
+      if (p[0] !== "off" && p[0] !== "on") throw new UsageError("использование: miksy skill off <имя> [<путь проекта>]  |  miksy skill on <имя> [<путь проекта>]  |  miksy skill off (список выключенных)");
+      if (p[0] === "on" && p.length < 2) throw new UsageError("miksy skill on <имя> [<путь проекта>] — укажите, какой skill включить");
+      if ("dry-run" in f && p.length < 2) throw new UsageError("--dry-run — для miksy skill off|on <имя>");
     },
   },
   // root — список корней; root add [<путь>] [--tree <раздел>]; root remove <путь>
@@ -76,13 +78,14 @@ export const COMMANDS: Record<string, Spec> = {
       if ("dry-run" in f && !p.length) throw new UsageError("--dry-run — для miksy root add и root remove");
     },
   },
-  // mcp off [<имя>] | mcp on <имя> — выключить MCP-сервер на этой машине (запуск агентом — быстрый путь src/cli.ts)
+  // mcp off|on [<имя>] [<путь проекта>] — без пути на этой машине, с путём в проекте (круги 11c, 12u); запуск агентом —
+  // быстрый путь src/cli.ts
   mcp: {
-    bool: ["dry-run"], positional: [1, 2],
+    bool: ["dry-run"], positional: [1, 3],
     check: (f, p) => {
-      if (p[0] !== "off" && p[0] !== "on") throw new UsageError("использование: miksy mcp off <имя>  |  miksy mcp on <имя>  |  miksy mcp off (список выключенных)");
-      if (p[0] === "on" && p.length !== 2) throw new UsageError("miksy mcp on <имя> — укажите, какой сервер включить");
-      if ("dry-run" in f && p.length !== 2) throw new UsageError("--dry-run — для miksy mcp off <имя> и miksy mcp on <имя>");
+      if (p[0] !== "off" && p[0] !== "on") throw new UsageError("использование: miksy mcp off <имя> [<путь проекта>]  |  miksy mcp on <имя> [<путь проекта>]  |  miksy mcp off (список выключенных)");
+      if (p[0] === "on" && p.length < 2) throw new UsageError("miksy mcp on <имя> [<путь проекта>] — укажите, какой сервер включить");
+      if ("dry-run" in f && p.length < 2) throw new UsageError("--dry-run — для miksy mcp off|on <имя>");
     },
   },
   // agent [add|remove <имя>]: подключить и отключить агента (круг 12j); agent dir <имя> [<путь>|standard|--unset] —

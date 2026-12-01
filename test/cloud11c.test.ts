@@ -55,7 +55,7 @@ describe("11c: miksy mcp off/on", () => {
     expect([r.code, r.err]).toEqual([0, ""]);
     expect(replies(r.out)[1].result).toEqual({ tools: [] });
     // Список выключенных; повтор — ничего не меняется
-    expect(B.run(["mcp", "off"]).out).toContain("Выключены на этой машине (1): gl");
+    expect(B.run(["mcp", "off"]).out).toContain("Выключены на этой машине (1; local/machine.yaml, mcp_off): gl");
     expect(B.run(["mcp", "off", "gl"]).out).toContain("уже выключен");
     // on — снова причина
     expectCode(B.run(["mcp", "on", "gl"]), 0);
@@ -84,7 +84,8 @@ describe("11c: miksy mcp off/on", () => {
     const { B, app } = twoMachines();
     const off = B.run(["mcp", "off", "plain"]);
     expect(off.out).toContain("справка: у plain нет секретов и переменных");
-    expect(off.out).toContain("exclude: [mcp.plain]");
+    // Круг 12u: убрать из проекта — команда с путём
+    expect(off.out).toContain("убрать его из проекта — miksy mcp off plain <путь проекта>");
     expectCode(B.run(["sync", app]), 0);
     expect(readFileSync(`${app}/.codex/config.toml`, "utf8")).toContain('"command" = "echo"');
     const doc = B.run(["doctor"]);
@@ -147,9 +148,10 @@ describe("11c: правка mcp_off строками", () => {
     expect(() => rewriteList("workspace: D:/w\n? mcp_off\n: [a]\n", "mcp_off", ["a", "b"])).toThrow("mcp_off не изменить строками");
   });
 
+  // Круг 12u: третий аргумент — путь проекта; лишний — четвёртый
   test("11c-2: лишний аргумент — ошибка команды; mcp_off не того вида — подсказка исправить файл", () => {
     const f = cliFixture({ agents: ["codex"] });
-    const extra = f.run(["mcp", "off", "gl", "лишнее"]);
+    const extra = f.run(["mcp", "off", "gl", "Org/p1", "лишнее"]);
     expect(extra.code).toBe(2);
     expect(extra.err).toContain("лишние аргументы для mcp: лишнее");
     put(`${f.config}/local/machine.yaml`, `workspace: ${f.ws}\nagents: [codex]\nmcp_off: gl\n`);

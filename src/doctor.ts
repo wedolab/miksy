@@ -5,7 +5,7 @@ import type { Adapter, TeamStatus, UserEntry } from "./adapter";
 import { userText } from "./userentries";
 import { projectNotes, teamNotesLine, teamSummary } from "./teammcp";
 import { type Action, plan, verifyMerges } from "./apply";
-import { allLayerMcp, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, secretsProblems, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, type WalkCut } from "./load";
+import { allLayerMcp, allLayerSkillNames, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, secretsProblems, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, type WalkCut } from "./load";
 import { machineRoots, rootText } from "./roots";
 import { engineVersion, newerLedger, oldBun } from "./version";
 import { splitInstructions } from "./instructions";
@@ -155,7 +155,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
       for (const { item } of cfg.mcp) {
         const why = item.unavailable?.off ? "выключен (miksy mcp off) — пустой сервер"
           : item.unavailable ? (item.unavailable.quiet ? `${item.unavailable.why} — пустой сервер` : `${item.unavailable.why} — агент покажет эту причину; не нужен на этой машине — miksy mcp off ${item.name}`)
-          : offSet.has(item.name) && item.agents?.[adapter.id] !== "skip" ? `выключен (miksy mcp off), но без секретов и переменных записан в файл проекта как есть и запустится; убрать — exclude: [mcp.${item.name}] в слое проекта`
+          : offSet.has(item.name) && item.agents?.[adapter.id] !== "skip" ? `выключен (miksy mcp off), но без секретов и переменных записан в файл проекта как есть и запустится; убрать из проекта — miksy mcp off ${item.name} <путь проекта>`
           : null;
         if (!why) continue;
         const byWhy = idle.get(item.name) ?? new Map<string, Set<string>>();
@@ -374,7 +374,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   // Серверы команды без решения и изменённые командой после «да» (круг 12s) — одной строкой на проект
   const teamSum = [...teamBy.values()].map((list) => teamSummary(list, `miksy trust ${quoteArg(list[0]!.rel || list[0]!.dir)}`));
   const teamWait = teamSum.flatMap((s) => s.wait).map((detail) => ({ agent: "—", target: "", detail }));
-  section("Серверы команды ждут решения", "это запуск команд из репо проекта: агентам, которые файл команды не читают, miksy передаёт их только после вашего «да» (или import_mcp в слое); не нужны — import_mcp: false в слое проекта, один сервер — exclude: [mcp.<имя>]", teamWait);
+  section("Серверы команды ждут решения", "это запуск команд из репо проекта: агентам, которые файл команды не читают, miksy передаёт их только после вашего «да» (или import_mcp в слое); не нужны — import_mcp: false в слое проекта, один сервер — miksy mcp off <имя> <путь проекта>", teamWait);
   section("Исполняемые настройки в подкаталогах групп без git", `${dialogTitle()} наследует доверие группы на подкаталоги без своего git: эти настройки применятся без вопроса; удалите их, сделайте каталог git-репо или запретите доверие группы (trust: { ${dialogAgentId()}: false })`, inherited);
   section("Не синхронизировано", "sync для них ни разу не запускался: miksy sync --all --agent <id>", unsynced, true);
   section("Номер этой машины сменился", `в этих проектах блоки .git/info/exclude записаны этим учётом под номером ${renumbered.was}, а у машины теперь другой; пока такие блоки считаются блоками другой машины, clean не убирает файлы под их строками. Переустановили систему или пропал local/state/machine-salt — вернуть их своими: miksy sync --all --machine-was ${renumbered.was}. local/ перенесён с другого компьютера (это блоки той машины) — miksy sync --all --machine-other ${renumbered.was}: учёт перестанет считать номер своим, блоки не тронет`,
@@ -429,6 +429,9 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   const known = new Set(offSet.size ? allLayerMcp().map((s) => s.name) : []);
   const strayOff = [...offSet].filter((n) => !known.has(n)).map((n) => ({ agent: "—", target: "local/machine.yaml", detail: `mcp_off: ${n} — такого сервера нет ни в одном слое; снять отметку — miksy mcp on ${n}` }));
   section("Выключен сервер, которого нет в слоях", "опечатка в имени или сервер убран из слоёв", strayOff);
+  // Отметка skill_off для имени, которого нет ни в одном слое (круг 12u): справочно — это может быть skill команды из репо
+  const skillsKnown = new Set(machine.skillOff?.length ? [...allLayerSkillNames(), BUILTIN_SKILL] : []);
+  const straySkills = (machine.skillOff ?? []).filter((n) => !skillsKnown.has(n));
 
   const problems = Number(!!manifestError) + blocked.length + permissions.length + unsynced.length + forgottenNow.length + renumbered.files.length + stale.length + vanished.length + team.length + manual.length + lost.length + orphans.length + typos.length + naked.length + nakedSkills.length + missing.size
     + values.length + secretProblems.length + undeliverable.length + skillLinks.length + groupBelow.length + former.length + badGroups.length + pendingTrust.length + teamWait.length
@@ -540,6 +543,8 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   if (userEntries.size) info.push(`Ваши записи в файлах агентов — miksy их не меняет (${userEntries.size}):`, ...[...userEntries.values()].map((e) => "  " + userText(e)));
   const teamNotes = [...teamBy.values()].map((list) => ({ rel: list[0]!.rel || list[0]!.dir, notes: projectNotes(list) })).filter((x) => x.notes.length);
   if (teamNotes.length) info.push(`Серверы команды, которые не передаются другим агентам (${teamNotes.length}) — по проекту подробно: miksy explain <проект>:`, ...teamNotes.map((x) => "  " + teamNotesLine(x.rel, x.notes)));
+  if (machine.skillOff?.length) info.push(`Skills, выключенные на этой машине (local/machine.yaml, skill_off; ${machine.skillOff.length}): ${machine.skillOff.join(", ")} — включить: miksy skill on <имя>`,
+    ...straySkills.map((n) => `  ${n} — такого skill нет ни в одном слое: если это skill команды из репо проекта — так и задумано, иначе опечатка; снять отметку — miksy skill on ${n}`));
   const teamNo = teamSum.flatMap((s) => s.declined);
   if (teamNo.length) info.push(`Серверы команды: вы отказались передавать их другим агентам (${teamNo.length}) — пересмотреть: miksy trust <проект>:`, ...teamNo.map((l) => "  " + l));
   if (declined.length) info.push(`Доверие отклонено пользователем (${declined.length}) — miksy его не ставит; пересмотреть: miksy trust <проект>:`,

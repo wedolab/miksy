@@ -458,6 +458,13 @@ export function renderFor(
   // Серверы команды (круг 12s) — после подстановки: их ${…} — переменные окружения агента, не miksy
   const teamMcp = teamMcpFor(adapter, t, resolved, machine);
   if (teamMcp.items.length) resolved.mcp = [...resolved.mcp, ...teamMcp.items];
+  // Skills, выключенные на этой машине (skill_off, miksy skill off; круг 12u): не доставляются; импорт командных skills с
+  // этим именем — тоже (как exclude: skill.<имя>)
+  if (machine.skillOff?.length) {
+    const off = new Set(machine.skillOff);
+    resolved.skills = resolved.skills.filter((s) => !off.has(s.item.name));
+    resolved.skillExcludes = [...new Set([...(resolved.skillExcludes ?? []), ...machine.skillOff])];
+  }
   const team = teamFor(resolved, t.target, adapter);
   const ownedFiles = Object.keys(prev?.files ?? {});
   // Ниже группы: агенту, который сам читает правила родительских каталогов, — только отрезок цели.
@@ -753,6 +760,6 @@ export function teamExplain(t: TargetSpec, machine: Machine, adapters: Adapter[]
     out.push(`  ${s.name}  (${s.file})  ${parts.join("; ") || "—"}`, ...[...whys].map((w) => `      ${w}`));
   }
   if (decide) out.push(`  решение (это запуск команд из репо): miksy trust ${quoteArg(t.target.rel || dir)}`);
-  out.push("  не нужны другим агентам: import_mcp: false в слое проекта; один сервер — exclude: [mcp.<имя>]");
+  out.push(`  не нужны другим агентам: import_mcp: false в слое проекта; один сервер — miksy mcp off <имя> ${quoteArg(t.target.rel || dir)}`);
   return out;
 }

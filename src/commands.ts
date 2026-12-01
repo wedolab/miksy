@@ -1,6 +1,6 @@
 // Команды miksy: разбор аргументов и выполнение в этом процессе. CLI (src/cli.ts) и мастер setup
 // (src/setup.ts) вызывают runCommand; вопросы — через Ask (в терминале — prompt, в тестах — сценарий)
-import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { cachePaths, canonical, restorePaths, fold, homeDir, inside, pathKey, quoteArg, sameKey, samePath, slash, driveRoot, expandHome, TILDE, trimSlash, realPath } from "./paths";
 import { shimNotes } from "./shim";
@@ -27,7 +27,7 @@ import { emptyState, joinStates, type ForgottenMark, type Manifest, otherOwners,
 import { ADAPTERS, agentTitle, agentsFor, allProjects, allTargets, branchNote, branchNotes, clashNotes, formerGroups, stranded, formerTarget, globalTarget, type Group, groupRulesDelivered, agentDirs, enclosingTarget, layersOf, listGroups, markedKind, literalHints, outsideRoots, projectTarget, launcherFor, loadManifestMoved, movesText, READERS, renderFor, teamExplain, rootedTargets, rootedText, rootNotes, saveMoves, type TargetSpec, targetId, targetKey, titleOf, unprotectedSecrets, unsyncedGroups, vanishedTarget, workspaceRepoNote } from "./registry";
 import { rulesExample } from "./agents";
 import { merge, selectGlobal } from "./resolve";
-import { builtinCopies, builtinCopyText, builtinHash } from "./builtin";
+import { BUILTIN_SKILL, builtinCopies, builtinCopyText, builtinHash } from "./builtin";
 import { CommandNotFound, placeSkillSecrets, runWithSecret, secretValue } from "./secretcmd";
 import { clashText, locate, machineRoots, nestedText, outerRoot, type Root, rootExists, rootKey, rootText, suggestTree, treeClashes, treeOf } from "./roots";
 import { type RootItem, rootItems, rewriteRoots } from "./rootfile";
@@ -36,11 +36,11 @@ import { agentId, detectAgents } from "./agentid";
 import { files, plural } from "./plural";
 import { prepareSandbox, syncOut } from "./sync";
 import { applyMark, layerPath, markPlan, plainDirs, plainText, targetDir } from "./target";
-import { type AgentId, formatTeamSkills, scanTeamSkills, type TeamSkill } from "./teamskills";
-import { skillSwitch } from "./skilloff";
+import { type AgentId, formatTeamSkills, safeName, scanTeamSkills, type TeamSkill } from "./teamskills";
+import { type OffItems, projectSwitch } from "./offswitch";
 import type { Adapter, TeamStatus, UserEntry } from "./adapter";
 import { userSeen, userText } from "./userentries";
-import { freshTeamAsks, freshTeamNotes, projectNotes, teamNotesText, teamPending } from "./teammcp";
+import { freshTeamAsks, freshTeamNotes, projectNotes, scanTeamMcp, teamNotesText, teamPending } from "./teammcp";
 import type { Machine, McpServer, Resolved } from "./types";
 import { placementFor } from "./registry";
 import type { Placement } from "./placement";
@@ -117,10 +117,11 @@ export const USAGE = `miksy — раскладывает ваши правила
                                miksy root — список
   miksy skills <путь> | --all  skills из репо проекта (от команды) и кто из агентов их видит
   miksy skill off <имя> [<путь>]
-                               не давать skill агентам в этом проекте (без пути — текущий):
-                               строка exclude в слое проекта (нет слоя — создаст). Затем спросит,
-                               применить ли сейчас (sync проекта). miksy skill on <имя> [<путь>] —
-                               вернуть. --dry-run — только показать
+                               не давать skill агентам: без пути — на этой машине (во всех
+                               проектах; local/machine.yaml), с путём — в этом проекте на всех
+                               машинах (exclude в слое проекта). Затем спросит, применить ли
+                               сейчас. miksy skill on <имя> [<путь>] — вернуть; miksy skill off —
+                               список выключенного; --dry-run — только показать
   miksy secret <ИМЯ> -- <команда> [аргументы…]
                                для skills: miksy запускает команду и отдаёт ей значение секрета
                                из local/secrets.env в stdin, без перевода строки (работает в
@@ -144,12 +145,13 @@ export const USAGE = `miksy — раскладывает ваши правила
                                будет писать туда; standard — в стандартную, --unset — снова
                                по переменной окружения. Затем спросит, перенести ли настройки
 
-MCP-серверы на этой машине
-  miksy mcp off <имя>          сервер из слоёв на этой машине не нужен (например, его секрета
-                               здесь нет и не будет): агенты не получат его или увидят пустым,
-                               без ошибки. Затем спросит, записать ли настройки сейчас.
-                               miksy mcp on <имя> — вернуть; miksy mcp off — список
-                               выключенных; --dry-run — только показать
+Выключить MCP-сервер
+  miksy mcp off <имя> [<путь>] без пути — на этой машине (например, его секрета здесь нет и не
+                               будет): агенты не получат его или увидят пустым, без ошибки; с
+                               путём — в этом проекте на всех машинах (exclude в слое проекта;
+                               и сервер команды). Затем спросит, записать ли настройки сейчас.
+                               miksy mcp on <имя> [<путь>] — вернуть; miksy mcp off — список
+                               выключенного; --dry-run — только показать
 
 Доверие проектам
   miksy trust [<путь>]         доверять ли проекту, где есть то, что агент выполнит без вопроса и
@@ -262,9 +264,9 @@ let forgottenRun = new Set<string>();
 
 // Кандидаты в похожие для skills слоёв проекта: командные skills, которые этот агент видит (в том числе через ссылку
 // команды). Сбой разбора репо — без подсказки
-function collectHints(adapter: Adapter, t: TargetSpec) {
+function collectHints(adapter: Adapter, t: TargetSpec, machine: Machine) {
   if (t.target.scope !== "project" || t.target.group) return;
-  const mine = t.cfg.skills.filter((s) => !s.item.team && !(t.cfg.skillExcludes ?? []).includes(s.item.name));
+  const mine = t.cfg.skills.filter((s) => !s.item.team && !(t.cfg.skillExcludes ?? []).includes(s.item.name) && !(machine.skillOff ?? []).includes(s.item.name));
   if (!mine.length) return;
   let team: HintSkill[];
   try { team = scanTeamSkills(t.target.dir, READERS).skills.filter((s) => s.seenBy.includes(adapter.id)).map((s) => ({ name: s.name, description: s.source.description })); }
@@ -528,7 +530,7 @@ function runTarget(
   // уже нет (действие «новый» только при первой записи; круг 11i-2)
   if (cmd === "sync") result.warnings.push(...skillSecretCopies(result, actions));
   observe?.({ agent: adapter.id, title: t.title, scope: t.target.scope, ...(t.target.scope === "project" && { dir: t.target.dir }), actions, warnings: result.warnings });
-  if (cmd === "sync") collectHints(adapter, t);
+  if (cmd === "sync") collectHints(adapter, t, machine);
   if (cmd === "sync") {
     for (const e of result.userEntries ?? []) userRun.set(JSON.stringify(e), { e, adapter, t });
     for (const f of result.files) if (f.mode === "merge") userDone.add(pathKey(f.base === "project" && t.target.scope === "project" ? join(t.target.dir, f.path) : homePath(machine, adapter.id, f.path)));
@@ -1026,6 +1028,132 @@ function applyTrust(adapter: Adapter, machine: Machine, t: TargetSpec, manifest:
   return Math.max(tally(actions), notSet() ?? 0);
 }
 
+// miksy skill|mcp off|on [<имя>] [<путь>] (круги 11c, 12r, 12u). Без пути — на этой машине, во всех проектах: список в
+// local/machine.yaml (skill_off, mcp_off), правка строками. С путём — в этом проекте, на всех машинах: exclude в слое
+// проекта (src/offswitch.ts). on в другой области — отказ с тем, где выключено, и командой. После записи — вопрос
+// «Применить сейчас?» (без терминала — строка «Дальше»). Без имени — список выключенного: на машине и в слоях
+function offOn(kind: "skill" | "mcp", verb: "off" | "on", name: string | undefined, path: string | undefined, flags: Record<string, string>): number {
+  const machine = loadMachine();
+  // Простое имя — без кавычек (команду удобно скопировать)
+  const qn = (v: string) => (/^[A-Za-z0-9_.@+-]+$/.test(v) ? v : quoteArg(v));
+  const key = kind === "skill" ? "skill_off" : "mcp_off";
+  const noun = kind === "skill" ? "skill" : "сервер";
+  const offWord = kind === "skill" ? "выключен" : "выключен";
+  const machineOff = (kind === "skill" ? machine.skillOff : machine.mcpOff) ?? [];
+  // Где выключено в слоях: layers/…/layer.yaml с exclude <вид>.<имя>
+  const layerOff = (): { layer: string; name: string }[] => {
+    const out: { layer: string; name: string }[] = [];
+    const walk = (dir: string) => {
+      let entries: Dirent[];
+      try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        if (e.isDirectory()) { if (!LAYER_PARTS.has(e.name.toLowerCase())) walk(join(dir, e.name)); continue; }
+        if (e.name !== "layer.yaml") continue;
+        let doc: unknown;
+        try { doc = parseYaml(readFileSync(join(dir, e.name), "utf8")); } catch { continue; }
+        const ex = doc && typeof doc === "object" && Array.isArray((doc as { exclude?: unknown }).exclude) ? (doc as { exclude: unknown[] }).exclude.map(String) : [];
+        for (const x of ex) if (x.startsWith(`${kind}.`)) out.push({ layer: slash(relative(configRoot(), dir)), name: x.slice(kind.length + 1) });
+      }
+    };
+    walk(join(configRoot(), "layers"));
+    return out;
+  };
+  // Место в дереве по пути слоя layers/tree/<место>
+  const placeOf = (layer: string) => (layer.startsWith("layers/tree/") ? layer.slice("layers/tree/".length) : null);
+  if (name === undefined) {
+    const layers = layerOff();
+    const what = kind === "skill" ? "skills" : "MCP-серверов";
+    console.log(machineOff.length ? `Выключены на этой машине (${machineOff.length}; local/machine.yaml, ${key}): ${machineOff.join(", ")}\nВключить — miksy ${kind} on <имя>` : `Выключенных ${what} на этой машине нет. Выключить — miksy ${kind} off <имя>`);
+    if (layers.length) console.log(`Выключены в слоях (exclude в layer.yaml; ${layers.length}):\n${layers.map((x) => `  ${x.name}  — ${x.layer}${placeOf(x.layer) !== null ? `; включить: miksy ${kind} on ${qn(x.name)} ${quoteArg(placeOf(x.layer) || ".")}` : " (включить — убрать строку из exclude этого слоя)"}`).join("\n")}`);
+    return 0;
+  }
+  // Встроенный skill miksy: выключить можно, но агенты перестанут знать, как работать с miksy (круг 12u)
+  const builtinWarn = () => {
+    if (kind === "skill" && name === BUILTIN_SKILL && verb === "off")
+      console.log(`предупреждение: ${BUILTIN_SKILL} — встроенный skill: без него агенты перестанут знать, как работать с miksy (куда класть правила, MCP-серверы и skills, как спрашивать о доверии). Вернуть — miksy skill on ${BUILTIN_SKILL}${path !== undefined ? ` ${quoteArg(path)}` : ""}`);
+  };
+  const apply = (sync: [Record<string, string>, string[]][], shown: string, what: string): number => {
+    if (!ask) { console.log(`Дальше: ${shown} — ${what}`); return 0; }
+    if (!ask.yes(`Применить сейчас (${shown})?`, true)) { console.log(`Позже: ${shown}`); return 0; }
+    let code = 0;
+    for (const [f, p] of sync) { console.log(""); resetRun(); code = worstCode(code, command("sync", f, p)); }
+    return code;
+  };
+
+  if (path === undefined) {
+    // На этой машине
+    if ((verb === "off") === machineOff.includes(name)) {
+      if (verb === "on") {
+        const by = layerOff().filter((x) => x.name === name);
+        if (by.length) throw new UsageError(`${noun} ${name} ${offWord} не на этой машине, а в слое ${by.map((x) => x.layer).join(", ")} (exclude) — ${by.map((x) => placeOf(x.layer) !== null ? `miksy ${kind} on ${qn(name)} ${quoteArg(placeOf(x.layer) || ".")}` : `уберите строку из exclude в ${x.layer}/layer.yaml`).join("; ")}`);
+      }
+      console.log(`${kind === "skill" ? "Skill" : "Сервер"} ${name} уже ${verb === "off" ? offWord : "включён"} на этой машине — ничего не изменилось.`);
+      return 0;
+    }
+    const file = join(configRoot(), "local", "machine.yaml");
+    const text = readFileSync(file, "utf8");
+    const after = rewriteList(text, key, verb === "off" ? [...machineOff, name] : machineOff.filter((n) => n !== name));
+    if (kind === "mcp") {
+      const defs = allLayerMcp().filter((s) => s.name === name);
+      const portableAgents = Object.values(ADAPTERS).filter((a) => a.projectMcp === "portable").map((a) => agentTitle(a.id)).join(", ");
+      if (!defs.length) console.log(`предупреждение: сервера ${name} нет ни в одном слое (mcp/${name}.yaml) — ${verb === "off" ? "отметка запишется и подействует, когда он появится" : "отметка снимается"}`);
+      if (verb === "off") {
+        console.log(`Сервер ${name} будет выключен на этой машине (local/machine.yaml, mcp_off): в файлах проектов (${portableAgents}) он будет пустым — без инструментов и без ошибки, в остальные настройки агентов не попадёт.`);
+        // Без ссылок ${…} и вариантов для ОС сервер пишется в файл проекта как есть (общий для машин) — там он
+        // запустится (src/vars.ts substitute)
+        const refs = (s: McpServer) => [s.command, ...(s.args ?? []), s.url, ...Object.values(s.env ?? {}), ...Object.values(s.headers ?? {})]
+          .some((v) => v !== undefined && /\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(String(v)));
+        const sameUrl = defs.every((s) => s.url && !refs(s) && JSON.stringify({ ...s, os: undefined }) === JSON.stringify({ ...defs[0], os: undefined }));
+        if (defs.length && !defs.some(refs) && (!defs.some((s) => s.os) || sameUrl))
+          console.log(`справка: у ${name} нет секретов и переменных — в файлах проектов (${portableAgents}) он записан как есть (такой файл одинаков на всех машинах) и там запустится; убрать его из проекта — miksy mcp off ${qn(name)} <путь проекта>`);
+      } else console.log(`Сервер ${name} будет снова включён на этой машине.`);
+    } else {
+      if (verb === "off") {
+        console.log(`Skill ${name} будет выключен на этой машине (local/machine.yaml, skill_off): агенты не получат его ни глобально, ни в проектах этой машины (и командный skill с этим именем тоже).`);
+        builtinWarn();
+      } else console.log(`Skill ${name} будет снова включён на этой машине.`);
+    }
+    if ("dry-run" in flags) { console.log("\n--dry-run: ничего не записано."); return 0; }
+    backup(file);
+    writeAtomic(file, after);
+    console.log("✓ записано");
+    return apply([[{ global: "" }, []], [{ all: "" }, []]], "miksy sync --global и miksy sync --all", "записать настройки агентам");
+  }
+
+  // В проекте
+  const { p } = syncProject(path, machine, false);
+  const t = projectTarget(p.abs, p.rel, machine, p.nested);
+  if (verb === "on" && machineOff.includes(name)) {
+    const inProject = t.cfg.layers.length && layerOff().some((x) => x.name === name && placeOf(x.layer) !== null && (placeOf(x.layer) || "").toLowerCase() === p.rel.toLowerCase());
+    if (!inProject) throw new UsageError(`${noun} ${name} ${offWord} не в проекте, а на этой машине (local/machine.yaml, ${key}) — включить: miksy ${kind} on ${qn(name)}`);
+  }
+  let items: OffItems;
+  if (kind === "skill") {
+    let team: TeamSkill[] = [];
+    try { team = scanTeamSkills(p.abs, READERS).skills; } catch { /* git не ответил — только skills слоёв */ }
+    items = {
+      layer: t.cfg.skills.filter((s) => !s.item.team).map((s) => ({ name: s.item.name, layer: s.layer })),
+      team: team.map((s) => ({ name: safeName(s.name), key: s.name,
+        ...(s.seenBy.length && { seen: `${s.seenBy.map(agentTitle).join(", ")} находят этот skill в папке команды (${s.source.path}) сами — у них он останется; miksy перестанет класть копию остальным` }) })),
+    };
+  } else {
+    const team = t.target.scope === "project" && t.target.git ? scanTeamMcp(p.abs).servers : [];
+    items = {
+      layer: t.cfg.mcp.map((s) => ({ name: s.item.name, layer: s.layer })),
+      team: team.map((s) => ({ name: s.name, seen: `${agentTitle(s.reader)} читает ${s.file} сам — у него сервер останется; miksy перестанет передавать его остальным агентам` })),
+    };
+  }
+  const s = projectSwitch(kind, name, verb === "off", p.rel, items, layersOf(p.rel, machine));
+  if (s.error) throw new Error(s.error);
+  for (const l of s.lines) console.log(l);
+  if (s.after === s.before) return 0;
+  builtinWarn();
+  if ("dry-run" in flags) { console.log("\n--dry-run: ничего не записано."); return 0; }
+  applyMark(s);
+  console.log("✓ записано");
+  return apply([[{}, [p.abs]]], `miksy sync ${quoteArg(p.abs)}`, verb === "off" ? `убрать ${noun === "skill" ? "skill" : "сервер"} у агентов проекта` : `вернуть ${noun === "skill" ? "skill" : "сервер"} агентам проекта`);
+}
+
 // Решение о доверии: в терминале — вопрос; answer — уже данный ответ (--confirm/--deny)
 function decideTrust(list: { p: PendingTrust; adapter: Adapter; t: TargetSpec; adapters?: Adapter[] }[], machine: Machine, manifest: Manifest, answer?: "yes" | "no"): number {
   let conflicts = 0;
@@ -1128,8 +1256,10 @@ function writes(cmd: string, flags: Record<string, string>, positional: string[]
   if (cmd === "sync") return !("out" in flags);
   if (cmd === "update") return !("check" in flags);
   if (cmd === "root") return positional.length > 0;
-  if (cmd === "mcp" || cmd === "agent") return positional.length === 2;
-  return ["clean", "trust", "target", "skill", "adopt", "restore", "setup", "downgrade"].includes(cmd);
+  if (cmd === "agent") return positional.length === 2;
+  // off|on без имени — только список
+  if (cmd === "mcp" || cmd === "skill") return positional.length >= 2;
+  return ["clean", "trust", "target", "adopt", "restore", "setup", "downgrade"].includes(cmd);
 }
 // Глубина вложенных runCommand: замок берёт только верхняя команда (мастер → sync, agent add → sync — тот же запуск)
 let depth = 0;
@@ -1212,7 +1342,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
   let code = 0;
   // Запись в local/backups отказана (ссылка с открытой или несуществующей целью) — пишущие команды останавливаются в
   // начале, до вопросов и записи; их --dry-run — та же строка и код 1 (выпуск 0.2.2, круг 8c, C10; рецензия A, п. 7)
-  if (["sync", "clean", "trust", "target", "adopt", "restore"].includes(cmd) || (cmd === "root" && ["add", "remove"].includes(positional[0])) || (cmd === "mcp" && positional.length === 2) || (cmd === "agent" && positional.length === 2)) {
+  if (["sync", "clean", "trust", "target", "adopt", "restore"].includes(cmd) || (cmd === "root" && ["add", "remove"].includes(positional[0])) || ((cmd === "mcp" || cmd === "skill") && positional.length >= 2) || (cmd === "agent" && positional.length === 2)) {
     const refuse = backupsRefusal();
     if (refuse) {
       if ("dry-run" in flags) { console.log(`Ошибка (запуск откажет): ${refuse}`); return 1; }
@@ -1646,11 +1776,17 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       if (seenUser.fresh.length) {
         console.log(`\nВаши записи в файлах агентов — miksy их не меняет (новое с прошлого раза; все — miksy doctor):`);
         for (const e of seenUser.fresh) console.log("  " + userText(e));
-        if (!("dry-run" in flags) && ask) for (const e of seenUser.fresh.filter((x) => x.kind === "dupe")) {
-          const a = ask.line(`Убрать вашу запись ${e.name} из ${e.file} — она повторяет ${e.of}? [y/N] (y — убрать, бэкап будет; n — оставить и больше не спрашивать; Enter — решить позже)`)?.trim().toLowerCase();
+        // Вопросы в терминале (круги 12t, 12u): убрать повтор сервера miksy; заменить свою запись, которая запускает то же
+        // (без полей, которых у miksy нет), вариантом miksy. Остальное — только справка
+        const asks = seenUser.fresh.filter((x) => x.kind === "dupe" || (x.kind === "differs" && x.same && !x.extra?.length));
+        if (!("dry-run" in flags) && ask) for (const e of asks) {
+          const q = e.kind === "dupe"
+            ? `Убрать вашу запись ${e.name} из ${e.file} — она повторяет ${e.of}? [y/N] (y — убрать, бэкап будет; n — оставить и больше не спрашивать; Enter — решить позже)`
+            : `Заменить вашу запись ${e.name} в ${e.file} вариантом miksy (она запускает то же)? [y/N] (y — заменить, бэкап будет; n — оставить и больше не спрашивать; Enter — решить позже)`;
+          const a = ask.line(q)?.trim().toLowerCase();
           if (a && /^(y|yes|д|да)$/.test(a)) {
             const x = userRun.get(JSON.stringify(e))!;
-            conflicts += runTarget("sync", x.adapter, machine, x.t, manifest, { drop: e.name }, false);
+            conflicts += runTarget("sync", x.adapter, machine, x.t, manifest, e.kind === "dupe" ? { drop: e.name } : { take: e.name }, false);
           } else if (a && /^(n|no|н|нет)$/.test(a)) seenUser.answer(e, "no");
         }
       }
@@ -1909,89 +2045,12 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       break;
     }
 
-    case "skill": {
-      // Отключить skill в проекте и включить снова (круг 12r, src/skilloff.ts): строка exclude в слое проекта
-      const machine = loadMachine();
-      const [verb, name, path] = positional;
-      const { p } = syncProject(path, machine, false);
-      const t = projectTarget(p.abs, p.rel, machine, p.nested);
-      let team: TeamSkill[] = [];
-      try { team = scanTeamSkills(p.abs, READERS).skills; } catch { /* git не ответил — только skills слоёв */ }
-      const s = skillSwitch(name, verb === "off", p.rel, t.cfg, layersOf(p.rel, machine), team, agentTitle);
-      if (s.error) throw new Error(s.error);
-      for (const l of s.lines) console.log(l);
-      if (s.after === s.before) break;
-      if ("dry-run" in flags) {
-        console.log("\n--dry-run: ничего не записано.");
-        break;
-      }
-      applyMark(s);
-      console.log("✓ записано");
-      const shown = `miksy sync ${quoteArg(p.abs)}`;
-      if (!ask) {
-        console.log(`Дальше: ${shown} — ${verb === "off" ? "убрать skill у агентов проекта" : "вернуть skill агентам проекта"}`);
-        break;
-      }
-      if (!ask.yes(`Применить сейчас (${shown})?`, true)) {
-        console.log(`Позже: ${shown}`);
-        break;
-      }
-      console.log("");
-      resetRun();
-      code = command("sync", {}, [p.abs]);
-      break;
-    }
-
+    case "skill":
     case "mcp": {
-      // Выключить MCP-сервер на этой машине (круг 11c): ключ mcp_off в local/machine.yaml — правка строками
-      const machine = loadMachine();
-      const file = join(configRoot(), "local", "machine.yaml");
-      const text = readFileSync(file, "utf8");
-      const off = machine.mcpOff ?? [];
-      const [verb, name] = positional;
-      if (name === undefined) {
-        console.log(off.length ? `Выключены на этой машине (${off.length}): ${off.join(", ")}\nВключить — miksy mcp on <имя>` : "Выключенных MCP-серверов на этой машине нет. Выключить — miksy mcp off <имя>");
-        break;
-      }
-      if ((verb === "off") === off.includes(name)) {
-        console.log(`Сервер ${name} уже ${verb === "off" ? "выключен" : "включён"} на этой машине — ничего не изменилось.`);
-        break;
-      }
-      const defs = allLayerMcp().filter((s) => s.name === name);
-      const portableAgents = Object.values(ADAPTERS).filter((a) => a.projectMcp === "portable").map((a) => agentTitle(a.id)).join(", ");
-      if (!defs.length) console.log(`предупреждение: сервера ${name} нет ни в одном слое (mcp/${name}.yaml) — ${verb === "off" ? "отметка запишется и подействует, когда он появится" : "отметка снимается"}`);
-      const after = rewriteList(text, "mcp_off", verb === "off" ? [...off, name] : off.filter((n) => n !== name));
-      if (verb === "off") {
-        console.log(`Сервер ${name} будет выключен на этой машине (local/machine.yaml, mcp_off): в файлах проектов (${portableAgents}) он будет пустым — без инструментов и без ошибки, в остальные настройки агентов не попадёт.`);
-        // Без ссылок ${…} и вариантов для ОС сервер пишется в файл проекта как есть (общий для машин) — там он
-        // запустится (src/vars.ts substitute)
-        const refs = (s: McpServer) => [s.command, ...(s.args ?? []), s.url, ...Object.values(s.env ?? {}), ...Object.values(s.headers ?? {})]
-          .some((v) => v !== undefined && /\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(String(v)));
-        const sameUrl = defs.every((s) => s.url && !refs(s) && JSON.stringify({ ...s, os: undefined }) === JSON.stringify({ ...defs[0], os: undefined }));
-        if (defs.length && !defs.some(refs) && (!defs.some((s) => s.os) || sameUrl))
-          console.log(`справка: у ${name} нет секретов и переменных — в файлах проектов (${portableAgents}) он записан как есть (такой файл одинаков на всех машинах) и там запустится; убрать его оттуда — exclude: [mcp.${name}] в слое проекта`);
-      } else console.log(`Сервер ${name} будет снова включён на этой машине.`);
-      if ("dry-run" in flags) {
-        console.log("\n--dry-run: ничего не записано.");
-        break;
-      }
-      backup(file);
-      writeAtomic(file, after);
-      console.log("✓ записано");
-      if (!ask) {
-        console.log("Дальше: miksy sync --global и miksy sync --all — записать настройки агентам");
-        break;
-      }
-      if (!ask.yes("Записать настройки агентам сейчас (miksy sync --global и miksy sync --all)?", true)) {
-        console.log("Позже: miksy sync --global и miksy sync --all");
-        break;
-      }
-      console.log("");
-      resetRun();
-      code = command("sync", { global: "" }, []);
-      console.log("");
-      resetRun();
-      code = worstCode(code, command("sync", { all: "" }, []));
+      // Выключить skill или MCP-сервер и включить снова (круги 11c, 12r, 12u): без пути — на этой машине
+      // (local/machine.yaml: skill_off, mcp_off), с путём — в проекте, на всех машинах (exclude в слое проекта,
+      // src/offswitch.ts). Без имени — список выключенного: на машине и в слоях
+      code = offOn(cmd, positional[0] as "off" | "on", positional[1], positional[2], flags);
       break;
     }
     case "agent": {

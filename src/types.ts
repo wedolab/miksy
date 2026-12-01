@@ -104,6 +104,9 @@ export interface Machine {
   // Серверы, выключенные на этой машине (local/machine.yaml mcp_off, miksy mcp off): в файле проекта — пустой сервер,
   // в остальные конфиги не пишутся (круг 11c)
   mcpOff?: string[];
+  // Skills, выключенные на этой машине (local/machine.yaml skill_off, miksy skill off; круг 12u): не доставляются ни
+  // глобально, ни в проекты, импорт командных skills с этим именем — тоже
+  skillOff?: string[];
   // Папки настроек агентов не в стандартном месте (src/agentdirs.ts; круг 12m): id → папка. Нет — стандартные
   agentDirs?: Record<string, AgentDir>;
   // Куда miksy писал прошлый раз (учёт: Manifest.agentDirs) — корень записи при переезде папки
