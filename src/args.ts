@@ -52,6 +52,11 @@ export const COMMANDS: Record<string, Spec> = {
         throw new UsageError("использование: miksy adopt <путь проекта> <имя> --to <уровень>  |  miksy adopt --global <имя> --to <уровень>");
     },
   },
+  // move <имя> --to <уровень> [--from <уровень>]: перенос между слоями (круг 12z)
+  move: {
+    valued: ["to", "from"], bool: ["replace", "dry-run", "yes"], positional: [1, 1],
+    check: (f) => { if (!("to" in f)) throw new UsageError("использование: miksy move <имя> --to <уровень> [--from <уровень>] — уровень: global, workspace или путь в дереве (Acme, Acme/app)"); },
+  },
   doctor: { valued: ["agent"], bool: ["verbose"], positional: [0, 0] },
   // secret <ИМЯ> — значение в трубу; --show — человеку в терминал
   secret: { valued: ["line", "env"], bool: ["show"], positional: [1, 1], tail: true },

@@ -12,6 +12,7 @@ import { blocksOf as blocksWithMachine, ensureMachineId, machineId, machineUnkno
 import { backup, backupRel, KEEP_RUNS, runDir } from "./backup";
 import { parseArgs, UsageError, worstCode } from "./args";
 import { adoptMcp, adoptSkill, elsewhereText, fromNative, layerDir, mcpYaml } from "./adopt";
+import { applyMove, findPlaces, levelOf, listText, type Place, planMove } from "./move";
 import { doctor } from "./doctor";
 import { foreignMcp, foreignSkills, ownMcpOf } from "./foreign";
 import { expandPath, outsideRepoAdvice, projectRootText, repoAbove, setup, unsafeWorkspace } from "./setup";
@@ -169,6 +170,15 @@ export const USAGE = `miksy — раскладывает ваши правила
                                перенести MCP-сервер или skill в конфигурацию — получат все
                                агенты; уровень: global, workspace или путь в дереве (Acme,
                                Acme/app). Что перенести — покажет miksy doctor
+
+Перенос между слоями
+  miksy move <имя> --to <уровень> [--from <уровень>]
+                               перенести MCP-сервер или skill конфигурации на другой уровень
+                               (global, workspace, Acme, Acme/app): сначала план — кто получит
+                               и кто потеряет, затем «да» (без терминала — --yes). На новом
+                               уровне другое определение с тем же именем — вопрос (без
+                               терминала — --replace), заменённое — в local/backups.
+                               --dry-run — только план
 
 Обновление miksy
   miksy update                 новая версия (ветка stable): покажет, что изменилось, и после
@@ -1259,7 +1269,7 @@ function writes(cmd: string, flags: Record<string, string>, positional: string[]
   if (cmd === "agent") return positional.length === 2;
   // off|on без имени — только список
   if (cmd === "mcp" || cmd === "skill") return positional.length >= 2;
-  return ["clean", "trust", "target", "adopt", "restore", "setup", "downgrade"].includes(cmd);
+  return ["clean", "trust", "target", "adopt", "move", "restore", "setup", "downgrade"].includes(cmd);
 }
 // Глубина вложенных runCommand: замок берёт только верхняя команда (мастер → sync, agent add → sync — тот же запуск)
 let depth = 0;
@@ -1342,7 +1352,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
   let code = 0;
   // Запись в local/backups отказана (ссылка с открытой или несуществующей целью) — пишущие команды останавливаются в
   // начале, до вопросов и записи; их --dry-run — та же строка и код 1 (выпуск 0.2.2, круг 8c, C10; рецензия A, п. 7)
-  if (["sync", "clean", "trust", "target", "adopt", "restore"].includes(cmd) || (cmd === "root" && ["add", "remove"].includes(positional[0])) || ((cmd === "mcp" || cmd === "skill") && positional.length >= 2) || (cmd === "agent" && positional.length === 2)) {
+  if (["sync", "clean", "trust", "target", "adopt", "move", "restore"].includes(cmd) || (cmd === "root" && ["add", "remove"].includes(positional[0])) || ((cmd === "mcp" || cmd === "skill") && positional.length >= 2) || (cmd === "agent" && positional.length === 2)) {
     const refuse = backupsRefusal();
     if (refuse) {
       if ("dry-run" in flags) { console.log(`Ошибка (запуск откажет): ${refuse}`); return 1; }
@@ -1923,6 +1933,86 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       // В мастере setup запись и конфликты ведёт он сам (шаги 8–9: план, запись, замена «создан не miksy»)
       if (hints) console.log(`\nДальше: miksy sync --all${level === "global" ? " и miksy sync --global" : ""}` +
         `\nЕсли для ${t.title} будет конфликт с исходной записью агента — miksy sync ${isGlobal ? "--global" : quoteArg(positional[0])} --agent <агент> --force (бэкап будет).`);
+      break;
+    }
+
+    // Перенос MCP-сервера или skill между слоями (круг 12z, src/move.ts)
+    case "move": {
+      const machine = loadMachine();
+      const root = configRoot();
+      const name = positional[0];
+      const toDir = layerDir(flags.to); // проверка уровня
+      const all = findPlaces(name, root);
+      const kinds = [...new Set(all.map((p) => p.kind))];
+      if (!all.length) {
+        if (name === BUILTIN_SKILL) throw new Error(`skill ${name} встроен в движок miksy — его не переносят; выключить — exclude: [skill.${name}] в layer.yaml слоя`);
+        throw new Error(`«${name}» нет в слоях конфигурации (ни MCP-сервера, ни skill). Что где действует — miksy explain <путь>`);
+      }
+      if (kinds.length > 1) throw new Error(`«${name}» — и MCP, и skill; переименуйте одно из них`);
+      const kind = kinds[0];
+      const what = kind === "mcp" ? `MCP ${name}` : `skill ${name}`;
+      const movable = all.filter((p) => p.level !== null);
+      const special = all.filter((p) => p.level === null);
+      const specialText = special.map((p) => `  ${p.label} — особый слой (${p.special}): переносится только вручную — переложите ${p.files.join(", ")} и выполните miksy sync`);
+      const others = movable.filter((p) => pathKey(p.dir) !== pathKey(toDir));
+      const cmdFor = (p: Place) => `miksy move ${quoteArg(name, true)} --from ${quoteArg(p.level!, true)} --to ${quoteArg(flags.to, true)}`;
+      let from: Place | undefined;
+      if ("from" in flags) {
+        const fromDir = layerDir(flags.from);
+        if (pathKey(fromDir) === pathKey(toDir)) throw new UsageError("--from и --to — один и тот же уровень");
+        from = movable.find((p) => pathKey(p.dir) === pathKey(fromDir));
+        if (!from) throw new Error(`${what}: на уровне ${flags.from} его нет. Где есть:\n${[...movable.map((p) => `  ${p.level} (${p.files.join(", ")})`), ...specialText].join("\n")}`);
+      } else if (!others.length) {
+        if (movable.length) throw new Error(`${what} уже на уровне ${levelOf(toDir, root)} (${movable[0].files.join(", ")})${specialText.length ? "\n" + specialText.join("\n") : ""}`);
+        throw new Error(`${what} есть только в особом слое:\n${specialText.join("\n")}`);
+      } else if (others.length === 1) from = others[0];
+      else {
+        const list = others.map((p) => `  ${p.level} (${p.files.join(", ")})\n    ${cmdFor(p)}`).join("\n");
+        if (!ask) throw new UsageError(`${what} есть на нескольких уровнях — укажите, откуда переносить (--from):\n${list}`);
+        const key = ask.choose(`${what} есть на нескольких уровнях. Откуда переносить?`, others.map((p, i) => ({ key: String(i + 1), label: `${p.level} (${p.files.join(", ")})` })));
+        if (!key) throw new Cancelled();
+        from = others[Number(key) - 1];
+      }
+      const targets = allTargets(machine, listGroups(machine)).map((t) => ({ key: targetKey(t), title: t.title, rel: t.target.scope === "project" ? t.target.rel : "" }));
+      const p = planMove(name, kind, from, flags.to, all, machine, targets, root);
+      if (pathKey(p.to.dir) === pathKey(from.dir)) throw new UsageError("--from и --to — один и тот же уровень");
+
+      console.log(`План: ${what} — ${from.level} → ${p.to.level}`);
+      for (const [a, b] of p.moves) console.log(`  перенести  ${a} → ${b}`);
+      if (p.dest && p.same) console.log(`  на ${p.to.level} уже есть такое же определение (${p.dest.files.join(", ")}) — старое просто убирается: ${from.files.join(", ")}`);
+      if (p.dest && !p.same) console.log(`  на ${p.to.level} уже есть другое определение: ${p.dest.files.join(", ")} — переносимое заменит его (копия — в local/backups)`);
+      for (const l of p.problems) console.log(`  НЕЛЬЗЯ: ${l}`);
+      if (!p.problems.length) {
+        const ids = agentsFor(machine).map((a) => a.id);
+        const skip = kind === "mcp" ? from.files.flatMap((f) => { try { const d = parseYaml(readFileSync(join(root, f), "utf8")) as { agents?: Record<string, unknown> }; return Object.entries(d?.agents ?? {}).filter(([, v]) => v === "skip").map(([k]) => agentId(k)); } catch { return []; } }) : [];
+        const shown = ids.filter((a) => !skip.includes(a));
+        if (!p.gain.length && !p.lose.length && !p.change.length) console.log("На этой машине ничего не изменится: те же места получают то же самое.");
+        if (p.gain.length) console.log(`Получат (на этой машине):\n${listText(p.gain)}`);
+        if (p.lose.length) console.log(`Потеряют:\n${listText(p.lose)}`);
+        if (p.change.length) console.log(`Определение изменится:\n${listText(p.change)}`);
+        if (p.gain.length || p.lose.length || p.change.length) console.log(`Агенты: ${shown.join(", ") || "—"}${skip.length ? ` (без ${skip.join(", ")}: в определении skip)` : ""}`);
+      }
+      if (p.notes.length || specialText.length) console.log(`Заметки:\n${[...p.notes.map((n) => `  ${n}`), ...specialText].join("\n")}`);
+      if (p.problems.length) throw new Error(`${what}: перенос невозможен — причины выше, ничего не изменено`);
+      if ("dry-run" in flags) {
+        if (p.dest && !p.same && !("replace" in flags)) console.log(`\nЗапуск спросит, заменить ли ${p.dest.files.join(", ")} (без терминала — флаг --replace).`);
+        console.log("\n--dry-run: ничего не записано.");
+        break;
+      }
+      if (p.dest && !p.same && !("replace" in flags)) {
+        const hint = `оставить то, что на ${p.to.level}: удалите ${from.files.join(", ")} вручную; заменить переносимым: miksy move ${quoteArg(name, true)} --from ${quoteArg(from.level!, true)} --to ${quoteArg(flags.to, true)} --replace`;
+        if (!ask) throw new UsageError(`на ${p.to.level} уже есть «${name}» с другим определением (${p.dest.files.join(", ")}) — ${hint}`);
+        if (!ask.yes(`Заменить ${p.dest.files.join(", ")} на ${p.to.level} переносимым?`, false)) { console.log(`Не заменено: ${hint}`); throw new Cancelled(); }
+      }
+      confirm("Перенести", flags);
+      const done = applyMove(p, root, true);
+      console.log(`✓ ${what}: ${from.level} → ${p.to.level}`);
+      console.log(`Изменено в конфигурации (${slash(root)}):`);
+      for (const [a, b] of p.moves) console.log(`  ${a} → ${b}`);
+      for (const f of done.deleted) console.log(`  удалено ${f}${p.same ? " (то же, что на новом уровне)" : ""}`);
+      const saved = runDir();
+      if (done.deleted.length && !p.same && saved) console.log(`  копия заменённого — ${saved}`);
+      if (hints) console.log(`\nДальше: miksy sync --all${from.level === "global" || p.to.level === "global" ? " и miksy sync --global" : ""}`);
       break;
     }
 
