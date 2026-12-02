@@ -13,7 +13,7 @@ import { backup, backupRel, KEEP_RUNS, runDir } from "./backup";
 import { parseArgs, UsageError, worstCode } from "./args";
 import { adoptMcp, adoptSkill, elsewhereText, fromNative, layerDir, mcpYaml } from "./adopt";
 import { applyMove, findPlaces, levelOf, listText, type Place, planMove } from "./move";
-import { collectAdditions, entryHash, foreignHomeSkills, listLines, markAdopted, meaning, planAll, pruneAdopted, runAdoptAll, summaryLines } from "./adoptall";
+import { collectAdditions, entryHash, foreignHomeSkills, listLines, markAdopted, markAdoptedDir, meaning, planAll, pruneAdopted, runAdoptAll, summaryLines, sweepAdoptedDirs } from "./adoptall";
 import { doctor } from "./doctor";
 import { foreignMcp, foreignSkills, ownMcpOf } from "./foreign";
 import { expandPath, keptAdditions, outsideRepoAdvice, projectRootText, repoAbove, setup, unsafeWorkspace } from "./setup";
@@ -572,6 +572,12 @@ function runTarget(
       delete manifest.adopted[id];
       if (!Object.keys(manifest.adopted).length) delete manifest.adopted;
       marksGone = true;
+    }
+    // Папки skills, перенесённые adopt из папки, куда miksy не пишет (круг 13b: ~/.codex/skills): та же — в бэкап и прочь
+    if (cmd === "sync" && t.target.scope === "global" && manifest.adoptedDirs) {
+      const sw = sweepAdoptedDirs(manifest, adapter.id, adapter.title, new Set(t.cfg.skills.map((s) => s.item.name)), machine.home, "dry-run" in flags, (f) => backup(f));
+      if (sw.lines.length) (result.notes ??= []).push(...sw.lines);
+      if (sw.changed) marksGone = true;
     }
     // Тихая запись exclude (переход на блок с меткой, уборка блока без метки) в выводе не видна; --dry-run её не делает
     if ("dry-run" in flags) actions = actions.filter((a) => !(a.kind === "exclude" && a.quiet));
@@ -1914,7 +1920,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       // Глобально — домашние skills агентов, положенные не miksy (круг 13a)
       const owned = new Set(Object.values(manifest.targets).flatMap((s) => Object.keys(s.files)));
       const skills = t.target.scope === "project" ? foreignSkills(t.target.dir, READERS, manifest).filter((s) => s.name === name)
-        : foreignHomeSkills(machine, agentsFor(machine, flags.agent), owned).filter((s) => s.name === name).map((s) => ({ kind: "skill" as const, name: s.name, dir: s.dir, seenBy: [s.agent] }));
+        : foreignHomeSkills(machine, agentsFor(machine, flags.agent), owned).filter((s) => s.name === name).map((s) => ({ kind: "skill" as const, name: s.name, dir: s.dir, seenBy: [s.agent], also: s.also }));
       if (!mcps.length && !skills.length) throw new Error(`«${name}» нет среди добавок агентов в ${t.title}. Список — miksy doctor`);
       if (mcps.length && skills.length) throw new Error(`«${name}» — и MCP, и skill; переименуйте одно из них`);
 
@@ -1983,7 +1989,13 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
           break;
         }
         confirm("Скопировать в слой", flags);
-        adoptSkill(src.dir, name, level);
+        const copied = adoptSkill(src.dir, name, level);
+        // Копию из папки, куда miksy не пишет (Codex: ~/.codex/skills), уберёт следующий sync — если перенесена целиком (круг 13b)
+        if ("also" in src && src.also && !copied.secret.length && !copied.skipped.length && !copied.junk.length) {
+          markAdoptedDir(manifest, src.seenBy[0], name, src.dir);
+          saveManifest(manifest);
+          console.log(`  копию в ${src.dir} следующий sync --global уберёт (бэкап будет) — иначе у ${src.seenBy[0]} две копии`);
+        }
         console.log(`✓ skill ${name} → ${plan.dir}`);
         // Префикс своих skills — skill_prefix в map.yaml конфигурации; не задан — miksy-
         const prefix = loadMap().skillPrefix ?? "miksy-";

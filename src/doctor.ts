@@ -43,7 +43,7 @@ const MANUAL = /изменён вручную|управляемый блок и
 // Глобальные каталоги skills агентов — чтобы найти чужие регистрации (например, от установщиков наборов skills).
 // Skill — каталог со SKILL.md; служебные каталоги агента без него (контейнеры синхронизации) не считаются
 // Глобальные каталоги skills агентов: [id агента, путь от ~] (папка настроек агента — src/agentdirs.ts)
-const globalSkillDirs = () => Object.values(ADAPTERS).flatMap((a) => (a.homeSkillsDir ? [[a.id, a.homeSkillsDir] as const] : []));
+const globalSkillDirs = () => Object.values(ADAPTERS).flatMap((a) => [...(a.homeSkillsDir ? [a.homeSkillsDir] : []), ...(a.homeSkillsAlso ?? [])].map((d) => [a.id, d] as const));
 
 // bunVersion — версия Bun для предупреждения о старом Bun (тест подменяет)
 export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, bunVersion: string = Bun.version, which: (cmd: string) => string | null = (c) => Bun.which(c)): { text: string; problems: number; added: Addition[]; blocked: Blocked[] } {
@@ -328,6 +328,17 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
       if (![...owned].some((f) => f.startsWith(prefix))) foreign.push(shownPath(join(dir, e.name), machine.home));
     }
   }
+  // Папка, которую агент читает, но куда miksy не пишет (Codex: ~/.codex/skills), с именем skill, который miksy даёт этому
+  // агенту, — у агента две копии (круг 13b). Перенесённую adopt убирает sync; положенную вами — только справка
+  const secondCopies: string[] = [];
+  const homeSkills = new Set(targets[0].cfg.skills.map((s) => s.item.name));
+  for (const a of adapters)
+    for (const d of a.homeSkillsAlso ?? []) {
+      const dir = homePath(machine, a.id, d);
+      for (const n of homeSkills)
+        if (existsSync(join(dir, n, "SKILL.md")) && !manifest.adoptedDirs?.[pathKey(join(dir, n))])
+          secondCopies.push(`${a.title}: skill ${n} — и в ${shownPath(join(dir, n), machine.home)} (не от miksy): ${a.title} покажет две копии; если это то же, удалите эту папку`);
+    }
 
   // Каталоги дерева слоёв без соответствующего каталога workspace — опечатка или переименование
   const layerNaked = layerSecrets();
@@ -536,6 +547,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   if (absentGroups.length) info.push(`Цели target: true, каталогов которых на этой машине нет (пометка здесь не действует): ${absentGroups.join(", ")}`);
   if (moves.length) info.push(`Каталоги переехали (${moves.length}) — учёт следует за ними, sync сохранит перенос:`, ...movesText(moves));
   if (foreign.length) info.push(`Глобальные skills не от miksy (${foreign.length}): ${foreign.join(", ")}`);
+  if (secondCopies.length) info.push(`Вторые копии skills (${secondCopies.length}):`, ...secondCopies.map((t) => `  ${t}`));
   if (exposed.length) {
     info.push(`Секреты в каталогах без git (${exposed.length}) — не защищены от копий и архивов:`);
     for (const f of exposed) info.push(`  ${f.agent}  ${f.target}`);

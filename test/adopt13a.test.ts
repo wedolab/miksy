@@ -4,7 +4,7 @@
 // агентов (кроме встроенных, от установщика наборов skills, с .env, тех, что даёт слой); оставленные в мастере — нет.
 // После переноса sync заменяет исходные записи агентов записью miksy (отметка с отпечатком), правленые — нет; doctor чист
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cliFixture, expectCode, put, said } from "./helpers";
 import { readJsoncText } from "../src/jsonc";
 import { parseToml } from "../src/toml";
@@ -200,4 +200,82 @@ describe("13a: домашние skills агентов", () => {
     expect(existsSync(`${w.config}/layers/global/skills/one/SKILL.md`)).toBe(true);
     writeFileSync(`${w.home}/.claude/skills/one/SKILL.md`, "---\nname: one\ndescription: d\n---\n");
   });
+});
+
+// Круг 13b: Codex читает и прежнее место пользовательских skills — ~/.codex/skills (вместе с ~/.agents/skills; одно
+// имя в обеих — обе копии видны). doctor и adopt смотрят обе; запись miksy — только .agents/skills; перенесённую из
+// ~/.codex/skills копию следующий sync --global убирает в бэкап (если не менялась), иначе у Codex две копии
+describe("13b: Codex — ~/.codex/skills", () => {
+  const sk = (dir: string, text = "d") => put(`${dir}/SKILL.md`, `---\nname: x\ndescription: ${text}\n---\n`);
+  const codex = () => cliFixture({ agents: ["codex"], projects: ["Org/p1"] });
+
+  test("видна в doctor и adopt --all; переносится в global; sync убирает копию в бэкап; .system — нет", () => {
+    const f = codex();
+    sk(`${f.home}/.codex/skills/legacy`);
+    sk(`${f.home}/.codex/skills/.system/skill-creator`);
+    expect(f.run(["doctor"]).out).toMatch(/Глобальные skills не от miksy \(1\): ~\/\.codex\/skills\/legacy/);
+    const dry = f.run(["adopt", "--all", "--dry-run"]);
+    expect(dry.out).toContain("• домашний skill legacy — codex; домашняя папка skills → global");
+    expect(dry.out).toMatch(/копию в .*\.codex\/skills\/legacy следующий sync уберёт \(бэкап будет\) — иначе у codex две копии/);
+    expect(dry.out).not.toContain("skill-creator");
+    expectCode(f.run(["adopt", "--all", "--yes"]), 0);
+    expect(existsSync(`${f.config}/layers/global/skills/legacy/SKILL.md`)).toBe(true);
+    const plan = f.run(["sync", "--global", "--dry-run"]);
+    expect(plan.out).toMatch(/справка: skill legacy из ~\/\.codex\/skills\/legacy будет убран — перенесён miksy adopt/);
+    expect(existsSync(`${f.home}/.codex/skills/legacy/SKILL.md`)).toBe(true);
+    const s = f.run(["sync", "--global"]);
+    expectCode(s, 0);
+    expect(s.out).toMatch(/справка: skill legacy из ~\/\.codex\/skills\/legacy убран — перенесён miksy adopt, бэкап — в local\/backups/);
+    expect(existsSync(`${f.home}/.codex/skills/legacy`)).toBe(false);
+    expect(existsSync(`${f.home}/.agents/skills/legacy/SKILL.md`)).toBe(true);
+    expect(existsSync(`${f.home}/.codex/skills/.system/skill-creator/SKILL.md`)).toBe(true);
+    expect(readdirSync(`${f.config}/local/backups`, { recursive: true }).map(String).some((p) => p.replaceAll("\\", "/").endsWith(".codex/skills/legacy/SKILL.md"))).toBe(true);
+    expect((JSON.parse(readFileSync(`${f.config}/local/state/manifest.json`, "utf8")) as Manifest).adoptedDirs).toBeUndefined();
+    expect(f.run(["doctor"]).out).not.toMatch(/legacy/);
+  }, 60000);
+
+  test("одно имя в обеих папках: одинаковые — одна строка с пометкой, перенос; копия в ~/.codex/skills — убрана", () => {
+    const f = codex();
+    sk(`${f.home}/.agents/skills/x`);
+    sk(`${f.home}/.codex/skills/x`);
+    const dry = f.run(["adopt", "--all", "--dry-run"]);
+    expect(dry.out.match(/• домашний skill x /g)?.length).toBe(1);
+    expect(dry.out).toMatch(/у codex две копии \(.*\.agents\/skills\/x, .*\.codex\/skills\/x\) — он показывает обе/);
+    expectCode(f.run(["adopt", "--all", "--yes"]), 0);
+    expectCode(f.run(["sync", "--global"]), 0);
+    expect(existsSync(`${f.home}/.codex/skills/x`)).toBe(false);
+    expect(existsSync(`${f.home}/.agents/skills/x/SKILL.md`)).toBe(true);
+  }, 60000);
+
+  test("одно имя в обеих папках, разные: без терминала не переносится; в терминале — выбор копии по папке", () => {
+    const f = codex();
+    sk(`${f.home}/.agents/skills/x`, "новый");
+    sk(`${f.home}/.codex/skills/x`, "старый");
+    const r = f.run(["adopt", "--all", "--yes"]);
+    expect(r.out).toMatch(/• домашний skill x — codex; домашняя папка skills → global: копии разные/);
+    expect(existsSync(`${f.config}/layers/global/skills/x`)).toBe(false);
+    const { runCommand } = require("../src/commands");
+    const saved = { ...process.env };
+    Object.assign(process.env, { MIKSY_CONFIG: f.config, HOME: f.home, USERPROFILE: f.home });
+    const labels: string[] = [];
+    try {
+      expect(runCommand("adopt", ["--all", "--yes"], { ask: { yes: () => true, choose: (_q: string, o: { key: string; label: string }[]) => { labels.push(...o.map((x) => `${x.key}:${x.label}`)); return o.find((x) => x.label.includes(".codex"))!.key; }, line: () => null } })).toBe(0);
+    } finally { for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); }
+    expect(labels.filter((l) => /^\d:codex \(/.test(l)).length).toBe(2);
+    expect(readFileSync(`${f.config}/layers/global/skills/x/SKILL.md`, "utf8")).toContain("старый");
+    // Выбрана копия из ~/.codex/skills: её следующий sync уберёт; другая (в .agents/skills) — место miksy, конфликт первого sync
+    expect(Object.keys((JSON.parse(readFileSync(`${f.config}/local/state/manifest.json`, "utf8")) as Manifest).adoptedDirs ?? {}).length).toBe(1);
+  }, 60000);
+
+  test("копию правили после adopt — sync её не трогает (справка); без отметки — справка doctor о второй копии", () => {
+    const f = codex();
+    sk(`${f.home}/.codex/skills/legacy`);
+    expectCode(f.run(["adopt", "--global", "legacy", "--to", "global", "--yes"]), 0);
+    sk(`${f.home}/.codex/skills/legacy`, "правка");
+    const s = f.run(["sync", "--global"]);
+    expect(s.out).toMatch(/справка: skill legacy в ~\/\.codex\/skills\/legacy изменён после переноса adopt — не трогаю; у Codex две копии/);
+    expect(existsSync(`${f.home}/.codex/skills/legacy/SKILL.md`)).toBe(true);
+    // Отметка снята; дальше — справка doctor (как и для копии, которую положили сами)
+    expect(f.run(["doctor"]).out).toMatch(/Вторые копии skills \(1\):\n {2}Codex: skill legacy — и в ~\/\.codex\/skills\/legacy \(не от miksy\): Codex покажет две копии/);
+  }, 60000);
 });

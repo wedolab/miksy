@@ -47,6 +47,10 @@ export const codex: Adapter = {
   // этой папки, ~/.codex не читается; ~/.agents/skills — по-прежнему. Папки нет — Codex не запускается
   configDir: { env: "CODEX_HOME", parts: { ".codex": "" } },
   homeSkillsDir: ".agents/skills",
+  // Прежнее место пользовательских skills — $CODEX_HOME/skills: Codex по-прежнему читает его (host_roots.rs: «Deprecated user
+  // skills location, kept for backward compatibility»), вместе с ~/.agents/skills; одно имя в обеих — обе копии видны
+  // (дубли отсекаются по пути). .system — встроенные Codex, отдельный корень (точка в начале — не берётся). Круг 13b
+  homeSkillsAlso: [".codex/skills"],
   teamImport: true,
   trust: codexTrust,
   teamScan: {

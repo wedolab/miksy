@@ -198,6 +198,9 @@ export interface Adapter {
   // Skill домашней папки не от пользователя (круг 13a): встроенный агента, положенный установщиком, который обновляет его
   // сам, и т. п. — не предлагается к переносу. name — имя папки, dir — папка skill, base — папка skills; строка — почему
   homeSkillForeign?(name: string, dir: string, base: string, home: string): string | null;
+  // Ещё домашние папки, откуда агент читает skills пользователя, но куда miksy не пишет (круг 13b: Codex — прежнее место
+  // ~/.codex/skills). doctor и adopt смотрят и их; перенесённое оттуда adopt убирает следующий sync (иначе две копии)
+  homeSkillsAlso?: string[];
   // Импорт командных skills проекта проверен для агента
   teamImport?: boolean;
   // Разбор командных skills в репо проекта (src/teamskills.ts): корневые каталоги агента (git ls-files), приоритет
