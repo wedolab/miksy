@@ -459,7 +459,7 @@ export function renderFor(
   // переменной не зависит от цели. Путь в другой корень — своей переменной в vars local/machine.yaml
   const launch = launcherFor(adapter, t.target, machine);
   const portable = portableTarget(adapter, t.target) ? launch.canRun : undefined;
-  const { resolved, missing, skipped, secretServers, usedSecrets, serverUses, empty } = substitute(portable ? withElsewhere(t.cfg, portable) : t.cfg, machine, secrets, { agent: adapter.id, http: httpFor(adapter, t.target), portable, off: new Set(machine.mcpOff) });
+  const { resolved, missing, skipped, secretServers, usedSecrets, serverUses, empty } = substitute(portable ? withElsewhere(t.cfg, portable) : t.cfg, machine, secrets, { agent: adapter.id, http: httpFor(adapter, t.target), portable, off: new Set(machine.mcpOff), stdioFile: !!adapter.stdioFile?.(launch) });
   // Серверы команды (круг 12s) — после подстановки: их ${…} — переменные окружения агента, не miksy
   const teamMcp = teamMcpFor(adapter, t, resolved, machine);
   if (teamMcp.items.length) resolved.mcp = [...resolved.mcp, ...teamMcp.items];

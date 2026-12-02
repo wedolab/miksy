@@ -62,9 +62,16 @@ export type Delivery = "stdio" | HttpDelivery;
 // секрета хранит одну строку (без перевода строки и NUL). Обёртка .cmd (Windows: stdio и env моста)
 // читает файл через set /p (не длиннее 1023 байт) и подставляет %VAR% внутри кавычек, где " ломает
 // разбор; helper заголовков печатает JSON без экранирования значения (" и \ нельзя, только ASCII) и
-// на Windows тоже читает set /p. Мост и {file:} читают файл сами — им достаточно одной строки
-function valueProblem(name: string, value: string, where: "env" | "env-part" | "arg" | "header" | "url", os: Os, how: Delivery, key = ""): string | null {
-  if (/[\r\n\u0000]/.test(value)) return `многострочное значение секрета ${name} (или NUL) — файл секрета хранит одну строку`;
+// на Windows тоже читает set /p. Мост и {file:} читают файл сами — им достаточно одной строки. Ограничения stdio-обёртки
+// помечены cmd: агент, который читает файл секрета stdio-сервера сам (Adapter.stdioFile, круг 13e), их не имеет
+type Problem = { why: string; cmd?: true };
+const multiline = (name: string) => `многострочное значение секрета ${name} (или NUL) — файл секрета хранит одну строку`;
+function valueProblem(name: string, value: string, where: "env" | "env-part" | "arg" | "header" | "url", os: Os, how: Delivery, key = ""): Problem | null {
+  const why = valueProblemText(name, value, where, os, how, key);
+  return why === null ? null : how === "stdio" && why !== multiline(name) ? { why, cmd: true } : { why };
+}
+function valueProblemText(name: string, value: string, where: "env" | "env-part" | "arg" | "header" | "url", os: Os, how: Delivery, key = ""): string | null {
+  if (/[\r\n\u0000]/.test(value)) return multiline(name);
   if (how !== "stdio" && (where === "env" || where === "env-part") && (how !== "bridge" || !bridgeEnv(key)))
     return `секрет ${name} в env HTTP-сервера (${key}) не доставляется: удалённому серверу переменные окружения не передаются${how === "bridge" ? " (мосту — только прокси/TLS)" : ""} — перенесите его в headers`;
   // set /p в .cmd: stdio-обёртка, env моста, helper заголовков
@@ -97,7 +104,7 @@ export function substitute(
   r: Resolved,
   machine: Machine,
   secrets: Record<string, string>,
-  opts: { agent?: string; http?: HttpDelivery; portable?: (name: string) => boolean; off?: Set<string> } = {},
+  opts: { agent?: string; http?: HttpDelivery; portable?: (name: string) => boolean; off?: Set<string>; stdioFile?: boolean } = {},
 ): { resolved: Resolved; missing: string[]; skipped: SkippedMcp[]; secretServers: string[]; usedSecrets: string[]; serverUses: Record<string, string[]>; empty: { server: string; name: string }[] } {
   const builtin: Record<string, string> = { HOME: machine.home, WORKSPACE: machine.workspace };
   const missing = new Set<string>();
@@ -113,7 +120,7 @@ export function substitute(
     if (opts.agent && item.agents?.[opts.agent] === "skip") return [{ item, layer }];
     const lacking = new Set<string>();
     const used = new Set<string>();
-    const problems: string[] = [];
+    const problems: Problem[] = [];
     const local = new Set<string>(); // переменные машины в запуске stdio-сервера
     // Способ доставки выбирается до проверки значений: ограничения у каждого свои
     const how: Delivery = !item.url ? "stdio" : [...item.url.matchAll(REF)].some((m) => isSecret(m[1])) ? "bridge" : opts.http ?? "helper";
@@ -129,8 +136,8 @@ export function substitute(
           return ref;
         }
         used.add(name);
-        if (where === "command") problems.push(`секрет ${name} в command не поддерживается — передайте его через env или args`);
-        else if (where === "raw") problems.push(`секрет ${name} в agents.${opts.agent}.raw не поддерживается — raw подмешивается в конфиг агента как есть`);
+        if (where === "command") problems.push({ why: `секрет ${name} в command не поддерживается — передайте его через env или args` });
+        else if (where === "raw") problems.push({ why: `секрет ${name} в agents.${opts.agent}.raw не поддерживается — raw подмешивается в конфиг агента как есть` });
         else {
           const p = valueProblem(name, secrets[name], where === "env" && !whole ? "env-part" : where, machine.os, how, key);
           if (p) problems.push(p);
@@ -176,14 +183,16 @@ export function substitute(
     // Значения секретов, которые агент может прочитать из файла сам ({file:} у opencode — круг 13d): он обрезает пробелы
     // и переводы строки по краям, поэтому только непустые без них. Значения ядро адаптеру не передаёт — только этот признак
     if (!item.url && used.size && [...used].every((n) => secrets[n] !== "" && secrets[n] === secrets[n].trim())) s.fileSecrets = true;
-    if (lacking.size || problems.length) {
+    // Агент прочитает файлы секретов этого сервера сам (круг 13e): ограничений .cmd-обёртки нет
+    const whys = [...new Set(problems.filter((p) => !(p.cmd && opts.stdioFile && s.fileSecrets)).map((p) => p.why))];
+    if (lacking.size || whys.length) {
       for (const v of lacking) missing.add(v);
       if (opts.portable?.(item.name)) {
         // Определение из слоя (без значений этой машины и ссылок на секреты): в файл идёт только запуск через miksy
-        const why = [...(lacking.size ? [`не заданы переменные ${[...lacking].join(", ")} (local/secrets.env или vars в local/machine.yaml)`] : []), ...new Set(problems)].join("; ");
+        const why = [...(lacking.size ? [`не заданы переменные ${[...lacking].join(", ")} (local/secrets.env или vars в local/machine.yaml)`] : []), ...whys].join("; ");
         return [{ item: { ...item, ...rawFor(), unavailable: { why } }, layer }];
       }
-      skipped.push({ name: item.name, vars: [...lacking], ...(problems.length && { why: [...new Set(problems)].join("; ") }), item: s });
+      skipped.push({ name: item.name, vars: [...lacking], ...(whys.length && { why: whys.join("; ") }), item: s });
       return [];
     }
     if (used.size) {

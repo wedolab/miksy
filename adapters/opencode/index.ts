@@ -22,8 +22,10 @@ export const HEADER = (layers: string[]) =>
 // Windows, opencode 2.1+ (круг 13d): stdio — {file:путь} в environment и command, без обёртки: cmd.exe обёртки жил бы всю
 // сессию. Только конфиг машины и непереносимые цели (в файле проекта — miksy mcp), значения без пробелов по краям
 // (fileSecrets: opencode их обрезает), путь файла без { и }. На macOS и Linux обёртка уступает место серверу (exec) — как есть
+export const fileStdio = (launch?: Launcher) =>
+  !!launch && !launch.portable && launch.os === "windows" && !/[{}]/.test(launch.secretsDir) && opencodeFileStdio();
 export const stdioByFile = (s: McpServer, launch?: Launcher) =>
-  !s.url && !!launch && !launch.portable && launch.os === "windows" && !!s.fileSecrets && serverSecrets(s).length > 0 && !/[{}]/.test(launch.secretsDir) && opencodeFileStdio();
+  !s.url && !!s.fileSecrets && serverSecrets(s).length > 0 && fileStdio(launch);
 export function nativeMcp(s: McpServer, launch?: Launcher): Record<string, unknown> | null {
   const special = s.agents?.opencode;
   if (special === "skip") return null;
@@ -96,6 +98,7 @@ export const opencode: Adapter = {
   // читается только из каталога сессии — правила наследованием не приходят, нужна полная цепочка
   inherits: () => ({ skills: true, mcp: true }),
   httpSecrets: "file",
+  stdioFile: fileStdio,
   projectMcp: "portable",
 
   // opencode не хранит реестр проектов — каталоги берём из лога запусков
