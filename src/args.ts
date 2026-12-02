@@ -45,11 +45,17 @@ export const COMMANDS: Record<string, Spec> = {
   },
   // --forget — забыть записанное в каталог, которого нет (диск не подключён или данных больше нет)
   clean: { valued: ["agent"], bool: ["global", "all", "dry-run", "force", "forget"], positional: [0, 1], check: oneTarget },
+  // adopt --all (круг 13a): всё найденное у агентов — на уровень, где найдено
   adopt: {
-    valued: ["agent", "to"], bool: ["global", "dry-run", "yes"], positional: [1, 2],
+    valued: ["agent", "to"], bool: ["global", "all", "dry-run", "yes"], positional: [0, 2],
     check: (f, p) => {
+      if ("all" in f) {
+        if (p.length || "global" in f || "to" in f || "agent" in f)
+          throw new UsageError("miksy adopt --all [--dry-run] [--yes] — без пути, имени, --global, --to и --agent: уровень у каждой добавки — где она найдена");
+        return;
+      }
       if (p.length !== ("global" in f ? 1 : 2))
-        throw new UsageError("использование: miksy adopt <путь проекта> <имя> --to <уровень>  |  miksy adopt --global <имя> --to <уровень>");
+        throw new UsageError("использование: miksy adopt <путь проекта> <имя> --to <уровень>  |  miksy adopt --global <имя> --to <уровень>  |  miksy adopt --all");
     },
   },
   // move <имя> --to <уровень> [--from <уровень>]: перенос между слоями (круг 12z)

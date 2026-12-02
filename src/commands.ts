@@ -13,9 +13,10 @@ import { backup, backupRel, KEEP_RUNS, runDir } from "./backup";
 import { parseArgs, UsageError, worstCode } from "./args";
 import { adoptMcp, adoptSkill, elsewhereText, fromNative, layerDir, mcpYaml } from "./adopt";
 import { applyMove, findPlaces, levelOf, listText, type Place, planMove } from "./move";
+import { collectAdditions, entryHash, foreignHomeSkills, listLines, markAdopted, meaning, planAll, pruneAdopted, runAdoptAll, summaryLines } from "./adoptall";
 import { doctor } from "./doctor";
 import { foreignMcp, foreignSkills, ownMcpOf } from "./foreign";
-import { expandPath, outsideRepoAdvice, projectRootText, repoAbove, setup, unsafeWorkspace } from "./setup";
+import { expandPath, keptAdditions, outsideRepoAdvice, projectRootText, repoAbove, setup, unsafeWorkspace } from "./setup";
 import { type Ask, terminalAsk } from "./ask";
 import { formatResolved } from "./explain";
 import { skillSecretCopies } from "./skillfiles";
@@ -165,6 +166,9 @@ export const USAGE = `miksy — раскладывает ваши правила
                                агентам, которые её файл не читают (заранее — import_mcp в слое)
 
 Настройки, добавленные агенту напрямую (claude mcp add и т. п.)
+  miksy adopt --all            сделать общими всё сразу: каждое — на уровень, где найдено
+                               (глобальное — global, из проекта — слой проекта); сначала
+                               список, затем «да» (без терминала — --yes); --dry-run — список
   miksy adopt --global <имя> --to <уровень>
   miksy adopt <путь> <имя> --to <уровень>
                                перенести MCP-сервер или skill в конфигурацию — получат все
@@ -215,6 +219,33 @@ export class Cancelled extends Error {
 
 // Вопросы этой команды: в терминале — prompt, у мастера setup — его Ask; null — без терминала
 let ask: Ask | null = null;
+
+// miksy adopt --all (круг 13a): всё найденное у агентов — в слои по месту (глобальное — global, из проекта — слой
+// проекта); оставленное у агентов в мастере («по одному» → «оставить») — нет. Сначала список, затем «да» (--yes)
+function adoptAll(flags: Record<string, string>): number {
+  const machine = loadMachine();
+  const adapters = agentsFor(machine);
+  const { manifest, moves } = loadManifestMoved(machine);
+  const owned = new Set(Object.values(manifest.targets).flatMap((s) => Object.keys(s.files)));
+  const keep = new Set(keptAdditions(configRoot()));
+  const items = collectAdditions(doctor(adapters, machine, false).added, foreignHomeSkills(machine, adapters, owned), keep);
+  const kept = keep.size ? ` (ещё ${keep.size} вы раньше оставили у агентов — их не трогаю)` : "";
+  if (!items.length) { console.log(`Добавок агентов нет${kept}.`); return 0; }
+  const secrets = loadSecrets();
+  const plans = planAll(items, machine, secrets, manifest);
+  console.log(`Найдено у агентов: ${items.length}${kept}. Перенос — в конфигурацию, на уровень, где найдено (глобальное — global, из проекта — слой проекта):`);
+  for (const l of listLines(plans, !!ask)) console.log(`  ${l}`);
+  if ("dry-run" in flags) { console.log("\n--dry-run: ничего не записано."); return 0; }
+  if (!plans.some((p) => p.state === "ok" || (p.state === "differs" && ask))) { console.log("\nПереносить без вашего решения нечего — команды выше."); return 0; }
+  confirm("Перенести в конфигурацию", flags);
+  ensurePrivateLocal();
+  const done = runAdoptAll(plans, machine, manifest, secrets, ask, (s) => console.log(s));
+  saveMoves(manifest, moves);
+  saveManifest(manifest);
+  console.log("");
+  for (const l of summaryLines(done, hints)) console.log(l);
+  return done.failed ? 1 : 0;
+}
 
 // Подтверждение перед массовой записью: --yes, иначе вопрос; без терминала — отказ
 function confirm(reason: string, flags: Record<string, string>) {
@@ -506,6 +537,8 @@ function runTarget(
   const makePlan = (p: TargetState) => plan(result, t.target, machine, p, "force" in flags, adapter.id, owners, mark, adopt, made);
   let actions: ReturnType<typeof plan>;
   let secrets: Record<string, string> = {};
+  let adoptTake: string[] = [];
+  let marksGone = false;
   let skillsSeen: Record<string, string> | undefined;
   try {
     if (cmd === "sync") {
@@ -516,6 +549,15 @@ function runTarget(
       // sync --take / --drop (круг 12t): заменить записи пользователя формой miksy, убрать его повторы серверов miksy
       if (flags.take) result.take = flags.take.split(",").map((x) => x.trim()).filter(Boolean);
       if (flags.drop) result.drop = flags.drop.split(",").map((x) => x.trim()).filter(Boolean);
+      // Перенесённое adopt (круг 13a): исходная запись агента с тем же отпечатком, что при adopt, — заменить (как --take);
+      // правленую — нет (справка 12t)
+      const marks = manifest.adopted?.[id];
+      if (marks && adapter.current) {
+        let cur: Record<string, { def: unknown }> = {};
+        try { cur = adapter.current(t.target, machine).mcp; } catch { /* конфиг не читается — без замены */ }
+        adoptTake = Object.keys(marks).filter((n) => cur[n] && entryHash(cur[n].def) === marks[n].hash);
+        if (adoptTake.length) result.take = [...new Set([...(result.take ?? []), ...adoptTake])];
+      }
       const exposed = unprotectedSecrets(result, t.target, secrets);
       if (exposed) result.warnings.push(exposed);
       result.warnings.push(...groupWarnings(adapter, t, manifest, machine));
@@ -523,6 +565,14 @@ function runTarget(
     // Сторож отпечатков слияний: значения секретов этого запуска в учёт не идут (круг 12k)
     setSecretValues(Object.values(secrets));
     actions = makePlan(prev);
+    for (const n of adoptTake.filter((x) => result.taken?.includes(x)))
+      (result.notes ??= []).push(`запись ${adapter.title} ${n} ${"dry-run" in flags ? "будет заменена" : "заменена"} записью miksy — перенесено miksy adopt (бэкап файла — в local/backups)`);
+    // Отметки цели снимает первый sync или clean с записью: сработали или нет (запись правили, её нет), второй раз не нужны
+    if (!("dry-run" in flags) && manifest.adopted?.[id]) {
+      delete manifest.adopted[id];
+      if (!Object.keys(manifest.adopted).length) delete manifest.adopted;
+      marksGone = true;
+    }
     // Тихая запись exclude (переход на блок с меткой, уборка блока без метки) в выводе не видна; --dry-run её не делает
     if ("dry-run" in flags) actions = actions.filter((a) => !(a.kind === "exclude" && a.quiet));
   } catch (e) {
@@ -629,7 +679,7 @@ function runTarget(
       const folder = folderId(t.target.dir);
       if (folder && st.folder !== folder) { st.folder = folder; dirty = true; }
     }
-    dirty = unmark() || dirty;
+    dirty = unmark() || marksGone || dirty;
     // Что агент видит вместо своей копии skill — и без изменений файлов (src/placement.ts; круг 12r)
     if (cmd === "sync" && !("dry-run" in flags) && JSON.stringify(st?.skillsSeen ?? {}) !== JSON.stringify(skillsSeen ?? {})) {
       const target = st ?? (manifest.targets[id] = emptyState());
@@ -1771,6 +1821,8 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       if (!("dry-run" in flags) && rootsChanged && Object.keys(manifest.targets).length) saveManifest(manifest);
       // Отметки «доверие ставил miksy» по пропавшим папкам (круг 12i)
       if (!("dry-run" in flags) && pruneTrustedBefore(manifest, machine)) saveManifest(manifest);
+      // Отметки «перенесено adopt» старше ADOPTED_DAYS: цель так и не синхронизировали (исчезла, агента убрали) — прочь (круг 13a)
+      if (!("dry-run" in flags) && pruneAdopted(manifest)) saveManifest(manifest);
       // Номер машины, под которым учёт записывает блоки exclude (круг 10z-2)
       if (!("dry-run" in flags) && noteMachine(manifest, undefined, flags["machine-was"])) saveManifest(manifest);
       if (builtinSeen) {
@@ -1848,6 +1900,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
     }
 
     case "adopt": {
+      if ("all" in flags) { code = adoptAll(flags); break; }
       const machine = loadMachine();
       const isGlobal = "global" in flags;
       const name = isGlobal ? positional[0] : positional[1];
@@ -1858,7 +1911,10 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       const secrets = loadSecrets();
       const { manifest, moves } = loadManifestMoved(machine);
       const mcps = agentsFor(machine, flags.agent).flatMap((a) => foreignMcp(a, renderFor(a, t, machine, secrets, manifest.targets[targetId(a, t.target)]).cfg, t.target, machine, manifest.targets[targetId(a, t.target)])).filter((f) => f.name === name);
-      const skills = t.target.scope === "project" ? foreignSkills(t.target.dir, READERS, manifest).filter((s) => s.name === name) : [];
+      // Глобально — домашние skills агентов, положенные не miksy (круг 13a)
+      const owned = new Set(Object.values(manifest.targets).flatMap((s) => Object.keys(s.files)));
+      const skills = t.target.scope === "project" ? foreignSkills(t.target.dir, READERS, manifest).filter((s) => s.name === name)
+        : foreignHomeSkills(machine, agentsFor(machine, flags.agent), owned).filter((s) => s.name === name).map((s) => ({ kind: "skill" as const, name: s.name, dir: s.dir, seenBy: [s.agent] }));
       if (!mcps.length && !skills.length) throw new Error(`«${name}» нет среди добавок агентов в ${t.title}. Список — miksy doctor`);
       if (mcps.length && skills.length) throw new Error(`«${name}» — и MCP, и skill; переименуйте одно из них`);
 
@@ -1868,7 +1924,8 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
         console.log(`Внимание: уровень «${level}» не включает проект-источник ${t.title} — там добавка останется только у агента.`);
 
       if (mcps.length) {
-        const defs = new Set(mcps.map((m) => JSON.stringify(m.def)));
+        // Одна запись в форматах разных агентов — одно определение (круг 13a: meaning)
+        const defs = new Set(mcps.map((m) => meaning(name, m, machine, level)));
         if (defs.size > 1 && !flags.agent)
           throw new Error(`У агентов разные определения «${name}» (${mcps.map((m) => m.agent).join(", ")}) — укажите --agent`);
         const src = mcps[0];
@@ -1894,10 +1951,12 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
         confirm("Записать в слой", flags);
         ensurePrivateLocal();
         adoptMcp(server, found, level, comment);
+        // Исходные записи агентов с этим определением следующий sync заменит записью miksy (отметка с отпечатком; круг 13a)
+        for (const m of mcps.filter((x) => x !== tableSource && meaning(name, x, machine, level) === meaning(name, src, machine, level))) markAdopted(manifest, m.agent, t.target, name, m.def);
+        if (tableSource) ADAPTERS[tableSource.agent].adoptGlobal!(manifest, machine, name, tableSource.def);
+        saveMoves(manifest, moves);
+        saveManifest(manifest);
         if (tableSource) {
-          ADAPTERS[tableSource.agent].adoptGlobal!(manifest, machine, name, tableSource.def);
-          saveMoves(manifest, moves);
-          saveManifest(manifest);
           console.log(`  ${ADAPTERS[tableSource.agent].title}: таблица ${ADAPTERS[tableSource.agent].mcpTable}.${name} взята под учёт с бэкапом; следующий sync --global не требует --force.`);
         }
         console.log(`✓ MCP ${name} → ${file}`);
@@ -1931,8 +1990,9 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
         if (!name.startsWith(prefix)) console.log(`  совет: свои skills лучше называть с префиксом (${prefix}…), чтобы не совпадать с командными${loadMap().skillPrefix ? "" : "; свой префикс — skill_prefix в map.yaml"}`);
       }
       // В мастере setup запись и конфликты ведёт он сам (шаги 8–9: план, запись, замена «создан не miksy»)
-      if (hints) console.log(`\nДальше: miksy sync --all${level === "global" ? " и miksy sync --global" : ""}` +
-        `\nЕсли для ${t.title} будет конфликт с исходной записью агента — miksy sync ${isGlobal ? "--global" : quoteArg(positional[0])} --agent <агент> --force (бэкап будет).`);
+      // Исходную запись MCP с тем же определением sync заменит сам (отметка «перенесено»; круг 13a); правленую до sync — нет
+      if (hints) console.log(`\nДальше: miksy sync --all${level === "global" || isGlobal ? " и miksy sync --global" : ""}` +
+        (mcps.length ? `\nИсходную запись агента sync заменит записью miksy (бэкап будет); если её до этого измените — останется ваша, sync подскажет команду замены.` : ""));
       break;
     }
 

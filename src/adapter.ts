@@ -193,8 +193,11 @@ export interface Adapter {
   // parts — что из путей «от ~» переезжает куда внутри папки (".codex" → "" — ~/.codex/x становится <папка>/x);
   // creates — агент сам создаёт папку при первом запуске (текст совета, когда её нет)
   configDir?: { env: string; parts: Record<string, string>; creates?: boolean };
-  // Глобальный каталог skills агента (относительно ~): doctor ищет в нём чужие регистрации
+  // Глобальный каталог skills агента (относительно ~): doctor ищет в нём чужие регистрации, adopt --all берёт их в слой
   homeSkillsDir?: string;
+  // Skill домашней папки не от пользователя (круг 13a): встроенный агента, положенный установщиком, который обновляет его
+  // сам, и т. п. — не предлагается к переносу. name — имя папки, dir — папка skill, base — папка skills; строка — почему
+  homeSkillForeign?(name: string, dir: string, base: string, home: string): string | null;
   // Импорт командных skills проекта проверен для агента
   teamImport?: boolean;
   // Разбор командных skills в репо проекта (src/teamskills.ts): корневые каталоги агента (git ls-files), приоритет

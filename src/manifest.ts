@@ -105,7 +105,13 @@ export interface Manifest {
   agentDirs?: Record<string, string>;
   // Прежние папки агента, где в учёте ещё есть записи (снять не удалось: правка вручную, папка недоступна) — тоже корни
   agentDirsWas?: Record<string, string[]>;
+  // Перенесённое adopt (круг 13a): цель (агент|каталог, как ключ targets) → имя сервера → отпечаток исходной записи агента
+  // на момент adopt и дата. Следующий sync этой цели заменяет запись с тем же отпечатком записью miksy (как --take) и
+  // снимает отметки цели; правленую — нет (справка 12t). Отметки старше ADOPTED_DAYS снимаются сами
+  adopted?: Record<string, Record<string, AdoptedMark>>;
 }
+export interface AdoptedMark { hash: string; at: string }
+export const ADOPTED_DAYS = 30;
 
 export const manifestPath = () => join(configRoot(), "local", "state", "manifest.json");
 
@@ -208,6 +214,8 @@ export function loadManifest(path = manifestPath()): Manifest {
     if (m.agentDirs !== undefined && (!record(m.agentDirs) || !Object.values(m.agentDirs).every((v) => typeof v === "string"))) delete m.agentDirs; // справочное (круг 12m)
     if (m.agentDirsWas !== undefined && (!record(m.agentDirsWas) || !Object.values(m.agentDirsWas).every((v) => names(v)))) delete m.agentDirsWas;
     if (m.made !== undefined && !validMade(m.made)) throw new Error();
+    // Справочное (круг 13a): неверная форма — отметок нет, учёт не повреждён
+    if (m.adopted !== undefined && (!record(m.adopted) || !Object.entries(m.adopted).every(([id, v]) => id.includes("|") && record(v) && Object.values(v).every((x) => record(x) && typeof x.hash === "string" && typeof x.at === "string")))) delete m.adopted;
     if (m.trustedFolder !== undefined && (!record(m.trustedFolder) || !Object.values(m.trustedFolder).every((v) => typeof v === "string"))) throw new Error();
     for (const [id, state] of Object.entries(m.targets)) {
       if (!id.includes("|") || !validState(state)) throw new Error();
@@ -264,7 +272,8 @@ export function normalizeManifest(m: Manifest, entries: [string, TargetState][] 
     ...(Array.isArray(m.noModes) && m.noModes.length > 0 && { noModes: m.noModes }),
     ...(normalizeMade(m.made) && { made: normalizeMade(m.made) }),
     ...(m.agentDirs && Object.keys(m.agentDirs).length > 0 && { agentDirs: Object.fromEntries(Object.entries(m.agentDirs).map(([k, v]) => [agentId(k), v])) }),
-    ...(m.agentDirsWas && Object.keys(m.agentDirsWas).length > 0 && { agentDirsWas: Object.fromEntries(Object.entries(m.agentDirsWas).map(([k, v]) => [agentId(k), v])) }) };
+    ...(m.agentDirsWas && Object.keys(m.agentDirsWas).length > 0 && { agentDirsWas: Object.fromEntries(Object.entries(m.agentDirsWas).map(([k, v]) => [agentId(k), v])) }),
+    ...(m.adopted && Object.keys(m.adopted).length > 0 && { adopted: Object.fromEntries(Object.entries(m.adopted).map(([id, v]) => { const split = id.indexOf("|"); const dir = id.slice(split + 1); return [`${agentId(id.slice(0, split))}|${dir === "global" ? dir : pathKey(dir)}`, v]; })) }) };
 }
 
 // Хеш записи, для которой при миграции нашлись разные значения и ни одно не совпало с диском:

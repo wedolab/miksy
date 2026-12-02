@@ -33,7 +33,7 @@ import { shimNotes } from "./shim";
 
 type Finding = { agent: string; target: string; detail: string };
 // Добавка агента в обход слоёв: что поднимать (miksy adopt) — глобальное или проект (dir, rel)
-export type Addition = Finding & { kind: "mcp" | "skill"; name: string; source: string; dir?: string; rel?: string };
+export type Addition = Finding & { kind: "mcp" | "skill"; name: string; source: string; dir?: string; rel?: string; def?: Record<string, unknown> };
 // Конфликт первого sync: где (dir — проект; нет — глобально) и файл
 export type Blocked = Finding & { dir?: string; file: string; why: string };
 
@@ -187,7 +187,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
       const open = unprotectedSecrets(result, t.target, secrets);
       if (open) exposed.push({ ...where, detail: open });
       for (const f of foreignMcp(adapter, cfg, t.target, machine, prev))
-        added.push({ ...where, detail: `mcp ${f.name}  (${f.source})`, kind: "mcp", name: f.name, source: f.source, ...(t.target.scope === "project" && { dir: t.target.dir, rel: t.target.rel }) });
+        added.push({ ...where, detail: `mcp ${f.name}  (${f.source})`, kind: "mcp", name: f.name, source: f.source, def: f.def, ...(t.target.scope === "project" && { dir: t.target.dir, rel: t.target.rel }) });
 
       if (!prev) {
         for (const a of actions) if (a.kind === "conflict") blocked.push({ ...where, detail: `${a.abs}: ${a.why}`, file: a.abs, why: a.why, ...(t.target.scope === "project" && { dir: t.target.dir }) });
@@ -394,7 +394,7 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
   section("Учёт ссылается на несуществующие каталоги", "каталог удалён или переехал, но не найден по записанным файлам (найденный sync переносит сам); убрать записанное вне него (ключи MCP, доверие, обёртки) и запись учёта: miksy clean <путь>", orphans);
   section(
     "Добавлено агентами в обход слоёв",
-    "другие агенты этого не получат; поднять в слой: miksy adopt <проект|--global> <имя> --to <уровень> (не считается ошибкой)",
+    "другие агенты этого не получат; сделать общими всё сразу: miksy adopt --all, по одному: miksy adopt <проект|--global> <имя> --to <уровень> (не считается ошибкой)",
     added,
   );
   section("Каталоги слоёв отличаются только регистром", "на этой машине (ФС с учётом регистра) применяется один из них; перенесите файлы в один каталог и удалите остальные (на Windows и macOS git сложил бы их в один)", twins);

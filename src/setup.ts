@@ -15,7 +15,8 @@ import { agentId, detectAgents, notConnectedText } from "./agentid";
 import { ADAPTERS, rulesExample } from "./agents";
 export { detectAgents };
 import { backup } from "./backup";
-import { loadManifest, writeAtomic } from "./manifest";
+import { loadManifest, saveManifest, writeAtomic } from "./manifest";
+import { type AdoptItem, collectAdditions, foreignHomeSkills, listLines, planAll, runAdoptAll, summaryLines } from "./adoptall";
 import type { Ask } from "./ask";
 import type { TargetReport } from "./commands";
 import { doctor } from "./doctor";
@@ -414,6 +415,8 @@ const stateFile = (config: string) => join(config, "local", "state", "setup.json
 function loadState(config: string): SetupState {
   try { return JSON.parse(readFileSync(stateFile(config), "utf8")) as SetupState; } catch { return {}; }
 }
+// Добавки, которые пользователь оставил у агентов («по одному» → «оставить»): adopt --all их тоже не трогает (круг 13a)
+export const keptAdditions = (config: string): string[] => loadState(config).keep ?? [];
 function saveState(config: string, s: SetupState) {
   mkdirSync(dirname(stateFile(config)), { recursive: true });
   writeAtomic(stateFile(config), JSON.stringify(s, null, 2) + "\n");
@@ -871,6 +874,18 @@ export function setup(o: SetupOptions): number {
 
   if (!ask || !machine || !o.run) {
     if (!ask) secretsReport();
+    // Без терминала (агент-установщик, setup --yes) добавки агентов не переносятся: настройки уходят в git пользователя —
+    // нужно его согласие. Одна строка: сколько найдено и команда (круг 13a)
+    if (!ask && machine) {
+      try {
+        const manifest = loadManifest(join(config, "local", "state", "manifest.json"));
+        const owned = new Set(Object.values(manifest.targets).flatMap((x) => Object.keys(x.files)));
+        const d = doctor(machineAgents, machine, false, undefined, (c) => sys.which(c));
+        const items = collectAdditions(d.added, foreignHomeSkills(machine, machineAgents, owned), new Set(loadState(config).keep ?? []));
+        const mcp = items.filter((i) => i.kind === "mcp").length, skills = items.length - mcp;
+        if (items.length) log(`\nНайдено у агентов: ${[mcp && count(mcp, "MCP-сервер", "MCP-сервера", "MCP-серверов"), skills && count(skills, "skill", "skills", "skills")].filter(Boolean).join(" и ")} — сделать общими для всех агентов (настройки попадут в вашу конфигурацию): ${cmd} adopt --all (сначала список — ${cmd} adopt --all --dry-run)`);
+      } catch { /* проверка не удалась — строки нет; doctor скажет */ }
+    }
     machineNote();
     // «Дальше» — пока miksy ничего не записывал на этой машине (учёт пуст); после первого sync эти шаги уже пройдены (круг 11p)
     if (o.hints === false || synced(config)) return 0;
@@ -1077,28 +1092,54 @@ export function setup(o: SetupOptions): number {
   }
 
   function adoptStep() {
-    step(6, "Ручные настройки агентов", "MCP и skills, добавленные агентам в обход слоёв: перенесите нужные в конфигурацию — их получат все агенты.");
+    step(6, "Ручные настройки агентов", "MCP и skills, добавленные агентам в обход слоёв: сделайте их общими — их получат все агенты.");
     const d = doctor(machineAgents, machine!, false, undefined, (c) => sys.which(c));
     const state = loadState(config);
     const keep = new Set(state.keep ?? []);
-    // Одна добавка у нескольких агентов — один вопрос
-    const items = new Map<string, { kind: "mcp" | "skill"; name: string; dir?: string; rel?: string; agents: string[]; sources: string[] }>();
-    for (const a of d.added) {
-      const k = `${a.kind}|${a.dir ?? "global"}|${a.name}`;
-      const it = items.get(k) ?? { kind: a.kind, name: a.name, dir: a.dir, rel: a.rel, agents: [], sources: [] };
-      it.agents.push(a.agent);
-      it.sources.push(a.source);
-      items.set(k, it);
-    }
-    const todo = [...items].filter(([k]) => !keep.has(k));
-    if (!todo.length) log(`✓ добавок агентов нет${keep.size ? ` (оставлены у агентов: ${keep.size})` : ""}`);
-    else log(`Найдено: ${todo.length}${keep.size ? ` (ещё ${keep.size} вы раньше оставили у агентов)` : ""}`);
-    let skipAll = false;
+    const manifest = loadManifest(join(config, "local", "state", "manifest.json"));
+    const owned = new Set(Object.values(manifest.targets).flatMap((x) => Object.keys(x.files)));
+    // Одна добавка у нескольких агентов — одна строка; домашние skills агентов — тоже (круг 13a)
+    const items = collectAdditions(d.added, foreignHomeSkills(machine!, machineAgents, owned), keep);
     let adopted = false;
-    for (const [k, it] of todo) {
-      if (skipAll) break;
-      const where = it.dir ? `в проекте ${it.rel || it.dir}` : "глобально";
-      log(`\n• ${it.kind === "mcp" ? "MCP-сервер" : "skill"} ${it.name} — ${it.agents.join(", ")}, ${where} (${[...new Set(it.sources)].join("; ")})`);
+    if (!items.length) log(`✓ добавок агентов нет${keep.size ? ` (оставлены у агентов: ${keep.size})` : ""}`);
+    else {
+      log(`Найдено у агентов: ${items.length}${keep.size ? ` (ещё ${keep.size} вы раньше оставили у агентов)` : ""}. Каждое — на уровень, где найдено: глобальное — global, из проекта — слой этого проекта:`);
+      const secrets = loadSecrets(config);
+      const plans = planAll(items, machine!, secrets, manifest);
+      for (const l of listLines(plans, true)) log(`  ${l}`);
+      const c = ask!.choose("Сделать общими для всех агентов?", [
+        { key: "1", label: "да, все (Enter)" },
+        { key: "2", label: "выбрать по одному" },
+        { key: "0", label: "нет, оставить у агентов (спрошу при следующем setup)" },
+      ], "1");
+      if (c === "1") {
+        ensurePrivateLocal(join(config, "local"));
+        const done = runAdoptAll(plans, machine!, manifest, secrets, ask, log);
+        saveManifest(manifest, join(config, "local", "state", "manifest.json"));
+        for (const l of summaryLines(done, false)) log(l);
+        adopted = done.written.length > 0;
+        if (done.failed) worst = worstCode(worst, 1);
+      } else if (c === "2") adopted = oneByOne(items, keep, state);
+      else log("  оставлено у агентов — спрошу при следующем setup; навсегда оставить — «выбрать по одному»");
+    }
+    if (adopted) programsStep(true);
+    if (d.blocked.length) {
+      log(`\nКонфликты первого sync (${d.blocked.length}) — ваши файлы на местах, куда miksy хочет писать; он их не тронет:`);
+      for (const b of d.blocked.slice(0, 15)) log(`  ${b.agent}  ${b.file}: ${b.why}`);
+      if (d.blocked.length > 15) log(`  … ещё ${d.blocked.length - 15}`);
+      log(`  Что делать: перенесите нужное из этих файлов в слои (правила — в instructions/, MCP — шагом выше).
+  Потом miksy может заменить их своими (sync --force) — мастер спросит после записи; оригиналы
+  сохранятся в local/backups/originals/, и miksy clean вернёт их на место.`);
+    }
+  }
+
+  // «Выбрать по одному» (прежний шаг 6): уровень на выбор, «оставить — больше не спрашивать», «пропустить все оставшиеся»
+  function oneByOne(todo: AdoptItem[], keep: Set<string>, state: SetupState): boolean {
+    let adopted = false;
+    for (const it of todo) {
+      const where = it.dir ? `в проекте ${it.rel || it.dir}` : it.home ? "в домашней папке skills" : "глобально";
+      const sources = it.kind === "mcp" ? it.mcps.map((m) => m.source) : it.skills.map((x) => x.dir);
+      log(`\n• ${it.kind === "mcp" ? "MCP-сервер" : "skill"} ${it.name} — ${it.agents.join(", ")}, ${where} (${[...new Set(sources)].join("; ")})`);
       const levels = ["global", "workspace", ...(it.rel ? it.rel.split("/").map((_, i, a) => a.slice(0, i + 1).join("/")) : [])];
       const options = [
         ...levels.map((l, i) => ({ key: String(i + 1), label: l === "global" ? "глобально (все агенты везде)" : l === "workspace" ? "workspace (все проекты)" : l })),
@@ -1106,8 +1147,8 @@ export function setup(o: SetupOptions): number {
         { key: "s", label: "пропустить все оставшиеся (спрошу при следующем setup)" },
       ];
       const c = ask!.choose("Перенести в конфигурацию?", options);
-      if (c === "s") { skipAll = true; continue; }
-      if (c === "0") { keep.add(k); saveState(config, { ...state, keep: [...keep] }); continue; }
+      if (c === "s") break;
+      if (c === "0") { keep.add(it.key); saveState(config, { ...state, keep: [...keep] }); continue; }
       if (!c) { log("  пропущено"); continue; }
       const level = levels[Number(c) - 1];
       const args = [...(it.dir ? [it.dir, it.name] : ["--global", it.name]), "--to", level];
@@ -1123,15 +1164,7 @@ export function setup(o: SetupOptions): number {
         } else { log(`  ${msg}`); failed(e); }
       }
     }
-    if (adopted) programsStep(true);
-    if (d.blocked.length) {
-      log(`\nКонфликты первого sync (${d.blocked.length}) — ваши файлы на местах, куда miksy хочет писать; он их не тронет:`);
-      for (const b of d.blocked.slice(0, 15)) log(`  ${b.agent}  ${b.file}: ${b.why}`);
-      if (d.blocked.length > 15) log(`  … ещё ${d.blocked.length - 15}`);
-      log(`  Что делать: перенесите нужное из этих файлов в слои (правила — в instructions/, MCP — шагом выше).
-  Потом miksy может заменить их своими (sync --force) — мастер спросит после записи; оригиналы
-  сохранятся в local/backups/originals/, и miksy clean вернёт их на место.`);
-    }
+    return adopted;
   }
 
   // Секреты, на которые ссылаются слои этой машины, без значения в local/secrets.env (пути к программам —

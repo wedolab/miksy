@@ -194,8 +194,7 @@ irm https://raw.githubusercontent.com/wedolab/miksy/main/install.ps1 | iex      
 только у того агента, где были. Перенесите их в `layers/global/instructions/<имя>.md` (для всех агентов), удалите
 из файлов агентов (miksy пишет свой блок между `<!-- miksy:begin … -->` и `<!-- miksy:end -->`, ваш текст — вне
 его), затем `miksy sync --global`. Пока не удалите, у этого агента правило будет дважды. Свои **домашние skills**
-(`~/.claude/skills/<имя>/` и т. п.) так же: скопируйте папку в `layers/global/skills/<имя>/`, удалите у агента,
-затем `miksy sync --global`.
+(`~/.claude/skills/<имя>/` и т. п.) мастер переносит сам (шаг 6), без мастера — `miksy adopt --all`.
 
 ### Вторая машина
 
@@ -441,9 +440,10 @@ opencode). Не передаются серверы, которых нет на 
 («Добавлено агентами в обход слоёв»), а перенести их в конфигурацию для всех агентов — одна команда:
 
 ```
-miksy adopt <путь проекта> <имя> --to <уровень>   # из проекта
-miksy adopt --global <имя> --to <уровень>         # из домашних настроек агента
-miksy sync --all
+miksy adopt --all                                 # всё найденное — туда, где найдено (сначала покажет список)
+miksy adopt <путь проекта> <имя> --to <уровень>   # одно из проекта
+miksy adopt --global <имя> --to <уровень>         # одно из домашних настроек агента
+miksy sync --all                                  # и miksy sync --global
 ```
 
 `<уровень>` — `global`, `workspace` (все проекты) или путь в дереве (`Acme`, `Acme/mobile`). Сначала `adopt` покажет
@@ -539,6 +539,7 @@ miksy downgrade          # новая мешает — вернуть прежн
 | `target [<путь>] [--remove] [--dry-run]` | Сделать папку без git целью (без пути — текущую); `--remove` — снять пометку | `layer.yaml` слоя; после «да» — как `sync`/`clean` |
 | `trust [<путь>] [--agent <id>] [--confirm \| --deny]` | Решение о доверии проектам ([docs/trust.md](docs/trust.md)) | `local/trust.json`, доверие агентов |
 | `adopt <путь> \| --global <имя> --to <уровень> [--agent <id>] [--dry-run] [--yes]` | Перенести MCP-сервер или skill, добавленный агенту напрямую, в конфигурацию | слой, `local/secrets.env` |
+| `adopt --all [--dry-run] [--yes]` | Сделать общими всё, что добавлено агентам напрямую: каждое — на уровень, где найдено | слои, `local/secrets.env` |
 | `move <имя> --to <уровень> [--from <уровень>] [--replace] [--dry-run] [--yes]` | Перенести MCP-сервер или skill конфигурации на другой уровень ([docs/layers.md](docs/layers.md#перенести-между-уровнями-move)) | слои; заменённое — копия в `local/backups/` |
 | `skills <путь> \| --all` | Skills команды в репо: где лежат, ошибки, кто из агентов видит | нет |
 | `secret <ИМЯ> -- <команда>` | Для skills: отдать секрет команде на вход ([docs/layers.md](docs/layers.md#секреты-в-skills)) | нет |

@@ -984,6 +984,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
           userNote({ kind: "differs", file: path, name: n, agent: owner, ...(origins[n] && { origin: origins[n] }), same: runsSame(current[n], n), cmd: userCmd(target, owner, "take", n), where: `${path} ${table}.${n}`, fields: differingFields(current[n], data[n]), ...(sameEntry(owner, current[n], data[n]) && { extra: lostKeys(current[n], data[n]) }) });
           continue;
         }
+        if (differs && take.has(n)) (result.taken ??= []).push(n);
         try { removeTables(parts.outside, [table, n]); } catch {
           conflicts.add(n);
           actions.push({ kind: "conflict", abs: `${path} ${table}.${n}`, why: `TOML: сервер ${n} здесь записал не miksy в форме, которую miksy не заменит безопасно (inline-таблица или ${table} = {…}). Перепишите его как таблицу [${table}.${n}] или удалите, затем повторите sync` });

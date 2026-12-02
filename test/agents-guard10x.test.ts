@@ -29,6 +29,7 @@ const RULES: [string, RegExp][] = [
 ];
 
 const ALLOWED: Record<string, { count: number; why: string }> = {
+  "adoptall.ts": { count: 1, why: "lock-файл установщика наборов skills (npx skills) в ~/.agents — не агента: общий для всех агентов, чьи домашние skills он ставит (круг 13a)" },
   "agents.ts": { count: 4, why: "список адаптеров — единственное место" },
   "commands.ts": { count: 7, why: "справка (USAGE): перечень агентов, пример файлов и ключа trust; текст о файлах, которые остаются после «забыть»; строка explain о правилах родительских каталогов" },
   "registry.ts": { count: 2, why: "пояснения в предупреждениях о корнях: как агенты читают родительские каталоги" },

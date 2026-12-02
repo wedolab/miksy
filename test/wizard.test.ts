@@ -119,8 +119,7 @@ describe("мастер setup", () => {
       ...ifInstaller([{ q: /Выполнить «.*node/i, a: "" }]),
       { q: /Создать команду/, a: "" },
       { q: win ? /пользовательский PATH/ : /дописать в ~\/\.zshrc/, a: "" },
-      { q: /Перенести в конфигурацию/, a: "1" },
-      { q: /Записать в слой/, a: "y" },
+      { q: /Сделать общими для всех агентов/, a: "" },
       { q: /полный план/, a: "v" },
       { q: /Записать настройки агентам сейчас/, a: "y" },
     ]);
@@ -265,6 +264,7 @@ describe("мастер setup", () => {
     f.wizard([
       ...base,
       // one — глобально; two — оставить; skill проекта — в слой Acme
+      { q: /Сделать общими для всех агентов/, a: "2" },
       { q: /Перенести в конфигурацию.*\[1\/2\/0\/s\]/, a: "1" }, { q: /Записать в слой/, a: "y" },
       { q: /Перенести в конфигурацию.*\[1\/2\/0\/s\]/, a: "0" },
       { q: /Перенести в конфигурацию.*\[1\/2\/3\/4\/0\/s\]/, a: "3" }, { q: /Скопировать в слой/, a: "y" },
@@ -283,6 +283,7 @@ describe("мастер setup", () => {
     f.wizard([
       // Отказ от копии и команды в прошлый раз — не «сделано»: спрашивается снова
       { q: /Скопировать это в/, a: "n" }, { q: /Создать команду/, a: "n" },
+      { q: /Сделать общими для всех агентов/, a: "2" },
       { q: /Перенести в конфигурацию/, a: "s" },
       { q: /полный план/, a: "" }, { q: /Записать настройки/, a: "n" },
     ]);
@@ -302,8 +303,7 @@ describe("мастер setup", () => {
       // Шаг 4: только npx (context7 из примера); uvx и node — ещё не в слоях
       ...ifInstaller([{ q: /Выполнить «.*node/i, a: "n" }]),
       { q: /Создать команду/, a: "n" },
-      { q: /Перенести в конфигурацию/, a: "1" }, { q: /Записать в слой/, a: "y" },
-      { q: /Перенести в конфигурацию/, a: "1" }, { q: /Записать в слой/, a: "y" },
+      { q: /Сделать общими для всех агентов/, a: "" },
       // Сразу после переноса: uv для fetcher; Node.js уже предлагался — без вопроса
       { q: /Выполнить «.*astral\.sh\/uv/, a: "n" },
       { q: /полный план/, a: "" }, { q: /Записать настройки/, a: "n" },
@@ -603,11 +603,11 @@ describe("мастер setup: без лишнего вывода (круг 11p)"
       { q: /Откуда её взять/, a: "2" }, { q: /Где хранить/, a: "" }, { q: /git-репо/, a: "n" },
       { q: /Корень workspace/, a: "" }, { q: /Есть ещё папки/, a: "" }, { q: /Записать local\/machine\.yaml/, a: "y" },
       { q: /Скопировать это в/, a: "n" }, { q: /Создать команду/, a: "n" },
-      { q: /Перенести в конфигурацию/, a: "1" }, { q: /Записать в слой/, a: "y" },
+      { q: /Сделать общими для всех агентов/, a: "" },
       { q: /полный план/, a: "" }, { q: /Записать настройки/, a: "n" },
     ]);
     const t = f.text();
-    expect(t).toContain("✓ MCP one →");
+    expect(t).toContain("✓ MCP-сервер one →");
     expect(t).not.toContain("Дальше:");
     expect(t).not.toContain("будет конфликт с исходной записью агента");
     // Отказ от записи — одна строка «позже: sync» (в итоге), а не две
@@ -635,8 +635,7 @@ describe("мастер setup: код выхода по шагам записи (
     { q: /Скопировать это в/, a: "" },
     ...ifInstaller([{ q: /Выполнить «.*node/i, a: "n" }]),
     { q: /Создать команду/, a: "n" },
-    { q: /Перенести в конфигурацию/, a: "1" },
-    { q: /Записать в слой/, a: "y" },
+    { q: /Сделать общими для всех агентов/, a: "" },
     { q: /полный план/, a: "" },
     { q: /Записать настройки агентам сейчас/, a: "y" },
   ];
@@ -652,4 +651,67 @@ describe("мастер setup: код выхода по шагам записи (
       userMcp(f.home, { mine: { type: "stdio", command: "node", args: ["x.js"] } });
       expectCode({ code: f.wizard(steps(), { run: faked(result) }), out: f.text() }, want);
     }, 120000);
+});
+
+// Круг 13a: шаг 6 — один список и один вопрос; Enter — «да, все», каждое на уровень, где найдено
+describe("мастер setup: добавки агентов одним «да» (круг 13a)", () => {
+  const base: Step[] = [
+    { q: /Откуда её взять/, a: "2" }, { q: /Где хранить/, a: "" }, { q: /git-репо/, a: "n" },
+    { q: /Корень workspace/, a: "" }, { q: /Есть ещё папки/, a: "" }, { q: /Записать local\/machine\.yaml/, a: "y" },
+    { q: /Скопировать это в/, a: "n" }, { q: /Создать команду/, a: "n" },
+  ];
+  const manual = (f: ReturnType<typeof fixture>) => {
+    project(f.ws, "Acme/app");
+    put(`${f.home}/.claude.json`, JSON.stringify({
+      mcpServers: { one: { type: "stdio", command: "node", args: ["1.js"] }, two: { type: "http", url: "https://x.example/mcp" } },
+      projects: { [canonical(`${f.ws}/Acme/app`)]: { mcpServers: { pp: { type: "stdio", command: "node", args: ["p.js"] } } } },
+    }, null, 2));
+    put(`${f.home}/.claude/skills/my-home/SKILL.md`, "---\nname: my-home\ndescription: d\n---\n");
+    f.bin.set("npx", "npx");
+    f.bin.set("node", "node");
+  };
+
+  test("Enter — все: глобальное в global, из проекта — в слой проекта; после записи у Claude по одной записи", () => {
+    const f = fixture();
+    manual(f);
+    const code = f.wizard([...base,
+      { q: /Сделать общими для всех агентов\? \[1\/2\/0\]/, a: "" },
+      { q: /полный план/, a: "" }, { q: /Записать настройки агентам сейчас/, a: "y" },
+    ]);
+    expectCode({ code, out: f.text() }, 0);
+    const t = f.text();
+    expect(t).toMatch(/Найдено у агентов: 4\. Каждое — на уровень, где найдено/);
+    expect(t).toContain("• MCP-сервер pp — claude; проект Acme/app → Acme/app");
+    expect(t).toContain("• домашний skill my-home — claude; домашняя папка skills → global");
+    for (const p of ["layers/global/mcp/one.yaml", "layers/global/mcp/two.yaml", "layers/tree/Acme/app/mcp/pp.yaml", "layers/global/skills/my-home/SKILL.md"])
+      expect([p, existsSync(`${f.config}/${p}`)]).toEqual([p, true]);
+    expect(t).toContain("Поднять выше (всей организации, всем проектам): miksy move <имя> --to <уровень>");
+    // Исходные записи Claude заменены записями miksy — по одной, без двойников; проверка (шаг 10) без «Добавлено агентами»
+    const d = JSON.parse(readFileSync(`${f.home}/.claude.json`, "utf8"));
+    expect(Object.keys(d.mcpServers).filter((n) => ["one", "two"].includes(n)).sort()).toEqual(["one", "two"]);
+    expect(Object.keys(d.projects[canonical(`${f.ws}/Acme/app`)].mcpServers)).toContain("pp");
+    expect(t).not.toContain("Добавлено агентами");
+    // Записи без секрета — те же по смыслу: sync берёт их под учёт (12t), замена не нужна
+    expect(t).toContain("= one (уже совпадает, берём под учёт)");
+  }, 120000);
+
+  test("«0» — ничего не переносится и не запоминается: следующий setup спросит снова", () => {
+    const f = fixture();
+    manual(f);
+    f.wizard([...base, { q: /Сделать общими/, a: "0" }, { q: /полный план/, a: "" }, { q: /Записать настройки/, a: "n" }]);
+    expect(existsSync(`${f.config}/layers/global/mcp`)).toBe(false);
+    expect(f.text()).toContain("оставлено у агентов — спрошу при следующем setup");
+    f.out.length = 0;
+    f.wizard([{ q: /Скопировать это в/, a: "n" }, { q: /Создать команду/, a: "n" },
+      { q: /Сделать общими/, a: "0" }, { q: /полный план/, a: "" }, { q: /Записать настройки/, a: "n" }]);
+    expect(f.text()).toMatch(/Найдено у агентов: 4\./);
+  }, 120000);
+
+  test("--yes: ничего не переносится, в конце — строка с числом и командой adopt --all", () => {
+    const f = fixture();
+    manual(f);
+    expect(f.wizard([], { yes: true })).toBe(0);
+    expect(existsSync(`${f.config}/layers/global/mcp`)).toBe(false);
+    expect(f.text()).toMatch(/Найдено у агентов: 3 MCP-сервера и 1 skill — сделать общими для всех агентов \(настройки попадут в вашу конфигурацию\): .*adopt --all \(сначала список — .*adopt --all --dry-run\)/);
+  }, 60000);
 });

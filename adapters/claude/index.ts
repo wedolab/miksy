@@ -37,6 +37,9 @@ export const claude: Adapter = {
   // переезд: .claude.json тогда ~/.claude/.claude.json. Папки нет — Claude создаёт её сам
   configDir: { env: "CLAUDE_CONFIG_DIR", parts: { ".claude": "", ".claude.json": ".claude.json" }, creates: true },
   homeSkillsDir: ".claude/skills",
+  // ~/.claude/skills/synced/ — skills аккаунта claude.ai: Claude синхронизирует их сам (правка на диске перезаписывается,
+  // имя synced зарезервировано); .trash/ — их корзина (точка в начале — и так не берётся). Круг 13a, документация Claude Code
+  homeSkillForeign: (name) => (name === "synced" ? "skills аккаунта claude.ai — их синхронизирует Claude" : null),
   teamImport: true,
   trust: claudeTrust,
   restoreHome: claudeRestoreHome,
