@@ -173,6 +173,9 @@ export function substitute(
       ...(agents && { agents }),
     };
     if (local.size) s.machineVars = [...local].sort();
+    // Значения секретов, которые агент может прочитать из файла сам ({file:} у opencode — круг 13d): он обрезает пробелы
+    // и переводы строки по краям, поэтому только непустые без них. Значения ядро адаптеру не передаёт — только этот признак
+    if (!item.url && used.size && [...used].every((n) => secrets[n] !== "" && secrets[n] === secrets[n].trim())) s.fileSecrets = true;
     if (lacking.size || problems.length) {
       for (const v of lacking) missing.add(v);
       if (opts.portable?.(item.name)) {

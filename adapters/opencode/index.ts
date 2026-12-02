@@ -4,10 +4,10 @@ import type { Adapter, RenderContext, RenderedFile } from "../../src/adapter";
 import { deliver, type Launcher, nativeServers } from "../../src/launch";
 import { skillFileFlags, skillFiles } from "../../src/skillfiles";
 import type { McpServer } from "../../src/types";
-import { serverSecrets } from "../../src/vars";
+import { parts, serverSecrets } from "../../src/vars";
 import { configsOf, currentGlobal, currentProject } from "./current";
 import { miksyOpencodeJson } from "./mark";
-import { opencodeMajor, opencodeV1 } from "./version";
+import { opencodeFileStdio, opencodeMajor, opencodeV1 } from "./version";
 import { isServer, MCP_V1, MCP_V2, mcpEntries, sameMeaning, toV2 } from "./forms";
 import { readJsoncText } from "../../src/jsonc";
 import { entryDef, readOpencodeConfig, teamHeaders, teamUrl } from "./teammcp";
@@ -18,10 +18,20 @@ export const HEADER = (layers: string[]) =>
   `<!-- Сгенерировано miksy (слои: ${layers.join(" → ")}). Не править вручную — изменения вносить в конфигурацию miksy (слои). -->`;
 
 // Секреты: stdio — обёртка (command: [путь]); HTTP — {file:путь} файла секрета в заголовке
-// (файл обязан существовать: иначе opencode не стартует вовсе); секрет в URL — мост
+// (файл обязан существовать: иначе opencode не стартует вовсе); секрет в URL — мост.
+// Windows, opencode 2.1+ (круг 13d): stdio — {file:путь} в environment и command, без обёртки: cmd.exe обёртки жил бы всю
+// сессию. Только конфиг машины и непереносимые цели (в файле проекта — miksy mcp), значения без пробелов по краям
+// (fileSecrets: opencode их обрезает), путь файла без { и }. На macOS и Linux обёртка уступает место серверу (exec) — как есть
+export const stdioByFile = (s: McpServer, launch?: Launcher) =>
+  !s.url && !!launch && !launch.portable && launch.os === "windows" && !!s.fileSecrets && serverSecrets(s).length > 0 && !/[{}]/.test(launch.secretsDir) && opencodeFileStdio();
 export function nativeMcp(s: McpServer, launch?: Launcher): Record<string, unknown> | null {
   const special = s.agents?.opencode;
   if (special === "skip") return null;
+  if (stdioByFile(s, launch)) {
+    const f = (v: string) => parts(v).map((x) => (typeof x === "string" ? x : `{file:${launch!.secretPath(x.secret)}}`)).join("");
+    const base = { type: "local", command: [f(s.command!), ...(s.args ?? []).map(f)], ...(s.env && { environment: Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, f(v)])) }) };
+    return special ? { ...base, ...special.raw } : base;
+  }
   const d = deliver(s, launch, "file");
   const base: Record<string, unknown> =
     d.kind === "stdio" ? { type: "local", command: [d.command, ...d.args] }
@@ -146,13 +156,15 @@ export const opencode: Adapter = {
     const fileRefs = !ctx?.launch?.portable || (() => { try { return readFileSync(join(anchor, "opencode.json"), "utf8").includes("{file:"); } catch { return false; } })();
     for (const k of fileRefs ? ctx?.skipped ?? [] : []) {
       const s = k.item;
-      if (!s.url || s.agents?.opencode === "skip" || !ctx?.launch) continue;
-      const names = [...new Set([...serverSecrets({ name: s.name, headers: s.headers }), ...k.vars])];
-      if (!names.length || serverSecrets({ name: s.name, url: s.url }).length) continue;
+      if (s.agents?.opencode === "skip" || !ctx?.launch) continue;
+      // stdio — только в форме {file:} (Windows, opencode 2.1+): с обёрткой без файла падает один сервер
+      if (!s.url && !(ctx.launch.os === "windows" && !ctx.launch.portable && opencodeFileStdio())) continue;
+      const names = [...new Set([...serverSecrets(s.url ? { name: s.name, headers: s.headers } : { name: s.name, command: s.command, args: s.args, env: s.env }), ...k.vars])];
+      if (!names.length || (s.url && serverSecrets({ name: s.name, url: s.url }).length)) continue;
       const lost = names.filter((n) => !existsSync(ctx.launch!.secretPath(n)));
       if (!lost.length) continue;
       noKeep.push(s.name);
-      warnings.push(`mcp ${s.name}: нет файла секрета ${lost.join(", ")} — сервер убран из конфига opencode (с {file:} на отсутствующий файл opencode не запустился бы целиком)`);
+      warnings.push(`mcp ${s.name}: нет файла секрета ${lost.join(", ")} — сервер убран из конфига opencode (${s.url ? "с {file:} на отсутствующий файл opencode не запустился бы целиком" : "с {file:} на отсутствующий файл opencode запустил бы его с пустым значением"})`);
     }
     // Справка doctor (круг 12y): записи пользователя в прежней форме в файле, куда miksy пишет серверы, — одна строка на файл
     const info: string[] = [];
