@@ -92,7 +92,7 @@ reads Russian fine and can explain the steps to you in English.
 | `miksy setup` | setup wizard; rerun to continue or to pick up newly installed agents |
 | `miksy sync --global`, `miksy sync --all` | write your settings to the agents (home folder / all projects); `--dry-run` shows the plan |
 | `miksy sync` | the same for the project (or `target: true` folder) you are in, also from its subfolders |
-| `miksy root add [<path>]` | add another folder with projects as a workspace root (`--tree <section>`); `miksy root` lists roots, `miksy root remove <path>` removes one |
+| `miksy root add [<path>]` | add another folder with projects as a workspace root (`--tree <section>`); `miksy root` lists roots, `miksy root remove <path>` removes one, `miksy root skip <folder>` keeps project search out of a folder (data, archives) |
 | `miksy target [<path>]` | let a folder without git (notes, a group of projects) get settings like a project |
 | `miksy agent add <name>`, `miksy agent remove <name>` | connect an agent (adds it to `agents` and writes its settings) or disconnect it (removes what miksy wrote for it); `miksy agent` lists them |
 | `miksy doctor` | checks that everything is written and nothing has drifted (changes nothing) |

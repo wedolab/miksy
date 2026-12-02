@@ -76,17 +76,20 @@ export const COMMANDS: Record<string, Spec> = {
       if ("dry-run" in f && p.length < 2) throw new UsageError("--dry-run — для miksy skill off|on <имя>");
     },
   },
-  // root — список корней; root add [<путь>] [--tree <раздел>]; root remove <путь>
+  // root — список корней; root add [<путь>] [--tree <раздел>]; root remove <путь>; root skip [<путь>] [--remove] — папки,
+  // куда поиск проектов не заходит (no_scan, круг 13f)
   root: {
-    valued: ["tree"], bool: ["dry-run", "forget", "yes"], positional: [0, 2],
+    valued: ["tree"], bool: ["dry-run", "forget", "yes", "remove"], positional: [0, 2],
     check: (f, p) => {
-      const usage = "использование: miksy root add [<путь>] [--tree <раздел>]  |  miksy root remove <путь>  |  miksy root (список корней)";
-      if (p.length && p[0] !== "add" && p[0] !== "remove") throw new UsageError(usage);
+      const usage = "использование: miksy root add [<путь>] [--tree <раздел>]  |  miksy root remove <путь>  |  miksy root skip <путь> [--remove]  |  miksy root (список корней)";
+      if (p.length && p[0] !== "add" && p[0] !== "remove" && p[0] !== "skip") throw new UsageError(usage);
+      if ("remove" in f && p[0] !== "skip") throw new UsageError("--remove — только для miksy root skip <путь> (снова просматривать папку); убрать корень — miksy root remove <путь>");
+      if (p[0] === "skip" && ("remove" in f || "dry-run" in f) && p.length !== 2) throw new UsageError("miksy root skip <путь> [--remove] [--dry-run] — укажите папку");
       if (p[0] === "remove" && p.length !== 2) throw new UsageError("miksy root remove <путь> — укажите, какой корень убрать");
       if ("tree" in f && p[0] !== "add") throw new UsageError("--tree — только для miksy root add");
       if ("forget" in f && p[0] !== "remove") throw new UsageError("--forget — только для miksy root remove");
       if ("yes" in f && p[0] !== "add") throw new UsageError("--yes — только для miksy root add («да» на все вопросы)");
-      if ("dry-run" in f && !p.length) throw new UsageError("--dry-run — для miksy root add и root remove");
+      if ("dry-run" in f && !p.length) throw new UsageError("--dry-run — для miksy root add, root remove и root skip");
     },
   },
   // mcp off|on [<имя>] [<путь проекта>] — без пути на этой машине, с путём в проекте (круги 11c, 12u); запуск агентом —

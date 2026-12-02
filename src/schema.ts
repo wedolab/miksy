@@ -204,6 +204,7 @@ export const MACHINE_FORM = (): Field => {
     trust: trustField(),
     mcp_off: { shape: { t: "list", of: { t: "str" } }, want: "список имён MCP-серверов, выключенных на этой машине", example: "mcp_off: [gitlab]" },
     skill_off: { shape: { t: "list", of: { t: "str" } }, want: "список имён skills, выключенных на этой машине", example: "skill_off: [deploy]" },
+    no_scan: { shape: { t: "list", of: { t: "str" } }, want: "список папок, куда поиск проектов не заходит (путь от основного корня workspace, абсолютный или с ~)", example: "no_scan: [Data, ~/work/archive]" },
     update_check: { shape: { t: "bool" }, want: "true или false — напоминать ли о новой версии miksy (sync, doctor, setup)", example: "update_check: false" },
     agent_dirs: { shape: { t: "dict", of: { t: "str" } }, want: "объект «агент: папка его настроек» (или standard — стандартная папка)", example: `agent_dirs: { ${ids[0]}: D:/tools/${ids[0]} }` },
   } } };

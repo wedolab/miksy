@@ -66,9 +66,16 @@ describe("поиск проектов: глубина и бюджет (круг 
     expect(d.out).toMatch(/Справочно:[\s\S]*Поиск проектов остановлен \(1\) — глубже 7 уровней от корня miksy просматривает не больше 10 000 папок/);
     expect(d.out).toContain(`  ${f.ws} — больше всего папок в Data/l1 (10 000)`);
     expect(d.out).toContain("Проект там — запустите miksy sync в его папке");
+    // Круг 13f: готовая команда с самой тяжёлой папкой без проектов; после неё обход туда не заходит — строки нет
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    expect(d.out).toMatch(new RegExp(`Папка без проектов \\(данные, архивы\\) — miksy может её не просматривать: miksy root skip '?"?${esc(f.ws)}/Data/l1"?'?\\n`));
     const s = f.run(["sync", "--all", "--dry-run"]);
     expectCode(s, 0);
     expect(s.out + s.err).not.toContain("Поиск проектов остановлен");
     expect(s.out).toContain("Org/p1");
+    expectCode(f.run(["root", "skip", `${f.ws}/Data/l1`]), 0);
+    const again = f.run(["doctor"]);
+    expect(again.out).not.toContain("Поиск проектов остановлен");
+    expect(again.out).not.toContain("no_scan");
   }, 120000);
 });

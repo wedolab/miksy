@@ -20,12 +20,12 @@ import { expandPath, keptAdditions, outsideRepoAdvice, projectRootText, repoAbov
 import { type Ask, terminalAsk } from "./ask";
 import { formatResolved } from "./explain";
 import { skillSecretCopies } from "./skillfiles";
-import { allLayerMcp, checkTree, closeGate, ConfigError, configErrorText, configScan, containsProjects, ENGINE, serviceDir, findProject, type Project, ignoredLayerParts, ignoredText, LAYER_PARTS, layerSecrets, SKILL_SECRETS_ADVICE, ledgerRoots, listProjects, loadMachine, loadLayer, loadMap, loadSecrets, secretsProblems, envProblemText, configRoot, openGate, OTHER_ERRORS, parseRoots, parseYaml, rootMemoryKey, swapGate, UNKNOWN_KEYS, WIDE_SKILL_SECRETS, wideSkillSecrets } from "./load";
+import { allLayerMcp, checkTree, closeGate, ConfigError, configErrorText, configScan, containsProjects, ENGINE, serviceDir, findProject, type Project, ignoredLayerParts, ignoredText, LAYER_PARTS, layerSecrets, SKILL_SECRETS_ADVICE, ledgerRoots, listProjects, loadMachine, noScanDirs, loadLayer, loadMap, loadSecrets, secretsProblems, envProblemText, configRoot, openGate, OTHER_ERRORS, parseRoots, parseYaml, rootMemoryKey, swapGate, UNKNOWN_KEYS, WIDE_SKILL_SECRETS, wideSkillSecrets } from "./load";
 import { downgrade } from "./downgrade";
 import { finishUpdate, update } from "./update";
 import { runRestore } from "./restore";
 import { engineVersion, newerLedger, versionNote } from "./version";
-import { emptyState, joinStates, type ForgottenMark, type Manifest, otherOwners, saveManifest, splitState, strandedPaths, type TargetState, writeAtomic } from "./manifest";
+import { emptyState, joinStates, loadManifest, type ForgottenMark, type Manifest, otherOwners, saveManifest, splitState, strandedPaths, type TargetState, writeAtomic } from "./manifest";
 import { ADAPTERS, agentTitle, agentsFor, allProjects, allTargets, branchNote, branchNotes, clashNotes, formerGroups, stranded, formerTarget, globalTarget, type Group, groupRulesDelivered, agentDirs, enclosingTarget, layersOf, listGroups, markedKind, literalHints, outsideRoots, projectTarget, launcherFor, loadManifestMoved, movesText, READERS, renderFor, teamExplain, rootedTargets, rootedText, rootNotes, saveMoves, type TargetSpec, targetId, targetKey, titleOf, unprotectedSecrets, unsyncedGroups, vanishedTarget, workspaceRepoNote } from "./registry";
 import { rulesExample } from "./agents";
 import { merge, selectGlobal } from "./resolve";
@@ -116,6 +116,8 @@ export const USAGE = `miksy — раскладывает ваши правила
                                объяснит и спросит. --yes — «да» на все вопросы, sync --all
                                сразу (раздел тогда — через --tree).
                                miksy root remove <путь> — убрать (--forget — как у clean);
+                               miksy root skip <папка> — поиск проектов в неё не заходит
+                               (данные, архивы); --remove — снова просматривать;
                                miksy root — список
   miksy skills <путь> | --all  skills из репо проекта (от команды) и кто из агентов их видит
   miksy skill off <имя> [<путь>]
@@ -1092,6 +1094,69 @@ function applyTrust(adapter: Adapter, machine: Machine, t: TargetSpec, manifest:
     return 0;
   }
   return Math.max(tally(actions), notSet() ?? 0);
+}
+
+// miksy root skip [<папка>] [--remove] [--dry-run] (круг 13f): папки, куда поиск проектов не заходит — local/machine.yaml
+// no_scan, правка строками, без вопроса (обратимо). Путь — от текущей папки; пишется от основного корня, в другом корне —
+// с ~ (внутри дома) или полным путём. Только существующая папка внутри корня workspace (не сам корень). Проекты внутри,
+// где miksy уже писал, остаются проектами (src/registry.ts noScanFor); остальные — miksy sync в папке проекта
+function rootSkip(machine: Machine, path: string | undefined, flags: Record<string, string>): number {
+  const file = join(configRoot(), "local", "machine.yaml");
+  const list = machine.noScan ?? [];
+  const dirs = noScanDirs(machine);
+  if (path === undefined) {
+    console.log(list.length
+      ? `Поиск проектов не заходит в папки (${list.length}; local/machine.yaml, no_scan):\n${dirs.map((d) => `  ${d.given}${d.given !== d.abs ? `  (${d.abs})` : ""}${existsSync(d.abs) ? "" : "  — папки нет"}`).join("\n")}\nСнова просматривать — miksy root skip <папка> --remove`
+      : "Поиск проектов просматривает все папки workspace. Не заходить в папку (данные, архивы) — miksy root skip <папка>");
+    return 0;
+  }
+  const abs = trimSlash(slash(resolve(process.cwd(), driveRoot(expandHome(path, machine.home)))));
+  const same = (d: { given: string; abs: string }) => {
+    if (d.given === path || fold(d.abs) === fold(abs)) return true;
+    try { return samePath(d.abs, abs); } catch { return false; }
+  };
+  const dry = "dry-run" in flags;
+  const write = (items: string[], done: string) => {
+    if (dry) { console.log(`${done}\n\n--dry-run: ничего не записано.`); return 0; }
+    backup(file);
+    writeAtomic(file, rewriteList(readFileSync(file, "utf8"), "no_scan", items));
+    console.log(`${done}\n✓ записано (local/machine.yaml, no_scan)`);
+    return 0;
+  };
+  if ("remove" in flags) {
+    const hit = dirs.filter(same);
+    if (!hit.length) {
+      console.log(`${abs} нет в no_scan — ничего не изменилось.${list.length ? ` Сейчас там: ${list.join(", ")}` : ""}`);
+      return 0;
+    }
+    return write(list.filter((g) => !hit.some((h) => h.given === g)), `Папку ${hit.map((h) => h.given).join(", ")} поиск проектов снова будет просматривать (sync --all, doctor).`);
+  }
+  if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`${abs}: каталога нет — укажите существующую папку`);
+  const real = canonical(abs);
+  const roots = machineRoots(machine).filter(rootExists);
+  const at = locate(real, roots);
+  if (!at) throw new UsageError(`${abs} вне workspace (корни: ${roots.map((r) => r.path).join(", ")}) — поиск проектов туда и так не заходит`);
+  if (roots.some((r) => rootKey(r.path) === rootKey(real))) throw new UsageError(`${abs} — корень workspace: поиск проектов не может его пропустить. Убрать корень — miksy root remove ${quoteArg(abs)}`);
+  const twin = dirs.find((d) => existsSync(d.abs) && (same(d) || inside(real, canonical(d.abs))));
+  if (twin) {
+    console.log(`${abs} уже не просматривается${same(twin) ? "" : ` — она внутри ${twin.given}`} (no_scan) — ничего не изменилось.`);
+    return 0;
+  }
+  const main = canonical(roots[0]?.path ?? machine.workspace);
+  const home = canonical(machine.home);
+  const form = inside(real, main) ? slash(relative(main, real))
+    : inside(real, home) ? `~/${slash(relative(home, real))}`
+    : real;
+  // Проекты внутри: где miksy уже писал (учёт) — остаются проектами; остальные sync --all перестанет находить
+  const inner = allProjects(machine).filter((p) => inside(canonical(p.abs), real));
+  let known = new Set<string>();
+  try { known = new Set(Object.keys(loadManifest().targets).map((id) => fold(id.slice(id.indexOf("|") + 1)))); } catch { /* учёт не читается */ }
+  const kept = inner.filter((p) => known.has(fold(pathKey(p.abs))));
+  const lost = inner.length - kept.length;
+  const note = inner.length
+    ? `\nВнутри найдено проектов: ${inner.length}.${kept.length ? ` Где miksy уже писал (${kept.length}), остаются проектами.` : ""}${lost ? ` ${kept.length ? `Остальные (${lost}) sync --all и doctor перестанут находить` : "sync --all и doctor перестанут их находить"}: ${inner.filter((p) => !kept.includes(p)).slice(0, 5).map((p) => p.rel).join(", ")}${lost > 5 ? " …" : ""} — для такого проекта запустите miksy sync в его папке.` : ""}`
+    : "";
+  return write([...list, form], `Поиск проектов не будет заходить в ${abs} (local/machine.yaml, no_scan: ${form}).${note}`);
 }
 
 // miksy skill|mcp off|on [<имя>] [<путь>] (круги 11c, 12r, 12u). Без пути — на этой машине, во всех проектах: список в
@@ -2337,7 +2402,12 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
           const o = outerRoot(r, roots);
           console.log(`  ${rootText(r)}${i === 0 ? "  (основной)" : ""}${o ? `  (внутри корня ${o.path})` : ""}${rootExists(r) ? "" : `  — недоступен (${r.away ?? "каталога нет"})`}`);
         }
+        if (machine.noScan?.length) console.log(`\nПоиск проектов не заходит в (no_scan): ${machine.noScan.join(", ")}`);
         console.log("\nДобавить — miksy root add <путь> --tree <раздел>, убрать — miksy root remove <путь>");
+        break;
+      }
+      if (positional[0] === "skip") {
+        code = rootSkip(machine, positional[1], flags);
         break;
       }
       const given = trimSlash(slash(resolve(process.cwd(), driveRoot(positional[1] ?? "."))));

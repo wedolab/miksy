@@ -111,7 +111,7 @@ export function loadMachine(root = configRoot()): Machine {
   const path = join(root, "local", "machine.yaml");
   if (!existsSync(path)) throw new Error(`Нет ${path}. Машина ещё не настроена — запусти: bun src/cli.ts setup`);
   // Форма (vars, agents, trust, mcp_off) — src/schema.ts; workspace разбирает parseRoots
-  const m = checked<{ workspace?: unknown; vars?: Record<string, unknown>; agents?: string[]; trust?: Machine["trust"]; mcp_off?: string[]; skill_off?: string[]; agent_dirs?: Record<string, string> }>(yaml(path), MACHINE_FORM(), configRel(path, root));
+  const m = checked<{ workspace?: unknown; vars?: Record<string, unknown>; agents?: string[]; trust?: Machine["trust"]; mcp_off?: string[]; skill_off?: string[]; no_scan?: string[]; agent_dirs?: Record<string, string> }>(yaml(path), MACHINE_FORM(), configRel(path, root));
   const roots = parseRoots(m.workspace, slash(path), ledgerRoots(root));
   const home = slash(homeDir());
   // Папки настроек агентов (круг 12m): local/machine.yaml agent_dirs, постоянная переменная (Windows) или окружение
@@ -132,8 +132,40 @@ export function loadMachine(root = configRoot()): Machine {
     ...(m.trust && { trust: m.trust }),
     ...(Array.isArray(m.mcp_off) && m.mcp_off.length && { mcpOff: [...new Set(m.mcp_off as string[])] }),
     ...(Array.isArray(m.skill_off) && m.skill_off.length && { skillOff: [...new Set(m.skill_off as string[])] }),
+    ...(Array.isArray(m.no_scan) && m.no_scan.some((s) => String(s).trim()) && { noScan: [...new Set((m.no_scan as string[]).map(String).filter((s) => s.trim()))] }),
   };
 }
+
+// Папки no_scan (круг 13f): как записаны и полный путь. Относительный — от основного корня (как ${WORKSPACE}), ~ — дом
+export function noScanDirs(machine: Pick<Machine, "noScan" | "workspace" | "home">): { given: string; abs: string }[] {
+  return (machine.noScan ?? []).map((given) => {
+    const e = expandHome(given.trim(), machine.home);
+    return { given, abs: trimSlash(slash(resolve(machine.workspace, driveRoot(e)))) };
+  });
+}
+
+// Папка, куда обход не заходит: имя (по нему — дешёвый отбор кандидатов, без учёта регистра) и сама папка на диске —
+// устройство и номер (регистр букв, путь через ссылку и иное написание не мешают); номера нет (0: сетевой диск) — по
+// каноническому пути. Ссылка в no_scan — папка, на которую она ведёт
+export type NoScanId = { name: string; dev: bigint; ino: bigint; real: string };
+export function noScanIds(dirs: { abs: string }[]): NoScanId[] {
+  return dirs.flatMap(({ abs }) => {
+    try {
+      const st = statSync(abs, { bigint: true });
+      if (!st.isDirectory()) return [];
+      const real = canonical(abs);
+      return [{ name: real.slice(real.lastIndexOf("/") + 1).toLowerCase(), dev: st.dev, ino: st.ino, real }];
+    } catch { return []; }
+  });
+}
+const hidden = (p: string, name: string, hide: NoScanId[]) => {
+  const low = name.toLowerCase();
+  const like = hide.filter((h) => h.name === low);
+  if (!like.length) return false;
+  let st;
+  try { st = statSync(p, { bigint: true }); } catch { return false; }
+  return like.some((h) => (h.ino !== 0n && st.ino === h.ino && st.dev === h.dev) || (h.ino === 0n && fold(p) === fold(h.real)));
+};
 
 // Место корня в дереве слоёв: имена каталогов через «/» — без .., «.», дисков и имён частей слоя
 export function checkTree(tree: string): string | null {
@@ -742,8 +774,9 @@ export const DEEP_BUDGET = 10_000;
 export type WalkCut = { root: string; budget: number; heavy: [string, number][] };
 
 // skipped — каталоги, пропущенные из-за прав (нет доступа): для предупреждения, а не отказа команды;
-// skip — каталоги, куда обход не заходит (вложенные корни workspace: их обходят отдельно); cut — обход упёрся в бюджет
-function reposUnder(root: string, stop = false, skipped?: (dir: string) => void, skip: string[] = [], cut?: (c: WalkCut) => void, budget = DEEP_BUDGET): string[] {
+// skip — каталоги, куда обход не заходит (вложенные корни workspace: их обходят отдельно); cut — обход упёрся в бюджет;
+// hide — папки no_scan (круг 13f): обход в них не заходит и бюджет на них не тратит
+function reposUnder(root: string, stop = false, skipped?: (dir: string) => void, skip: string[] = [], cut?: (c: WalkCut) => void, budget = DEEP_BUDGET, hide: NoScanId[] = []): string[] {
   const repos: string[] = [];
   const skipKeys = new Set(skip.map((s) => fold(slash(s))));
   // Обход — от канонического корня: ссылки он не открывает (Dirent ссылки — не каталог), поэтому пути внутри тоже
@@ -773,7 +806,7 @@ function reposUnder(root: string, stop = false, skipped?: (dir: string) => void,
     for (const e of entries) {
       if (!e.isDirectory() || e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
       const p = child(dir, e.name);
-      if (service(p) || skipKeys.has(fold(shown(p)))) continue;
+      if (service(p) || skipKeys.has(fold(shown(p))) || (hide.length && hidden(p, e.name, hide))) continue;
       if (level > SHALLOW_LEVELS) {
         if (deep >= budget) {
           cut?.({ root: given, budget, heavy: [...heavy].sort((a, b) => b[1] - a[1]).slice(0, 3) });
@@ -802,13 +835,20 @@ export type Project = { abs: string; rel: string; nested: boolean; root: Root };
 // которого есть другие проекты (например, каталог организации), — не проект: его файлы подхватывались
 // бы всеми вложенными проектами. Недоступный корень (диск не подключён) пропускается. rel — место в
 // дереве слоёв. warn — пропущенные каталоги (нет доступа); cut — обход корня упёрся в бюджет папок (doctor, «Справочно»);
-// budget — для тестов
-export function listProjects(workspace: string | Root[], extra: string[] = [], warn?: (msg: string) => void, cut?: (c: WalkCut) => void, budget = DEEP_BUDGET): Project[] {
+// budget — для тестов. scan — папки no_scan (круг 13f): обход в них не заходит; kept — git-репо внутри них, которые
+// остаются проектами (учёт: miksy туда уже писал)
+export function listProjects(workspace: string | Root[], extra: string[] = [], warn?: (msg: string) => void, cut?: (c: WalkCut) => void, budget = DEEP_BUDGET, scan: { hide: NoScanId[]; kept: string[] } = { hide: [], kept: [] }): Project[] {
   const live = asRoots(workspace).filter(rootExists);
   const repos = new Set<string>();
   for (const r of live)
-    for (const p of reposUnder(r.path, false, (d) => warn?.(`каталог ${d} пропущен при поиске проектов — нет доступа`), innerRoots(r, live).map((o) => o.path), cut, budget))
+    for (const p of reposUnder(r.path, false, (d) => warn?.(`каталог ${d} пропущен при поиске проектов — нет доступа`), innerRoots(r, live).map((o) => o.path), cut, budget, scan.hide))
       repos.add(p);
+  for (const k of scan.kept) {
+    let p: string;
+    try { p = slash(realPath(k)); } catch { continue; }
+    const at = locate(p, live);
+    if (at && at.rel !== "" && !serviceDir(p) && existsSync(join(p, ".git"))) repos.add(p);
+  }
 
   const under = (a: string, b: string) => inside(a, b) && !sameKey(a, b);
   // Каталоги внутри репо относятся к самому репо; сам корень — не проект.

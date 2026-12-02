@@ -9,7 +9,7 @@ import { canonical, fold, inside, pathKey, quoteArg, sameFolded, sameKey, samePa
 import { dirname, join, relative, resolve } from "node:path";
 import { agentId } from "./agentid";
 import { clashText, dirsOf, locate, machineRoots, nestedText, outerRoot, type Root, rootExists, rootKey, rootText, treeAbove, treeClashes, treeJoin, treeOf } from "./roots";
-import { containsProjects, ENGINE, findProject, listProjects, type Project, serviceDir, loadLayer, loadMap, configRoot, rootMemoryKey, treeGroups, treeLayers, type WalkCut } from "./load";
+import { containsProjects, ENGINE, findProject, listProjects, noScanDirs, noScanIds, type NoScanId, type Project, serviceDir, loadLayer, loadMap, configRoot, rootMemoryKey, treeGroups, treeLayers, type WalkCut } from "./load";
 import { merge, selectGlobal, selectProject } from "./resolve";
 import { type AgentId, droppedImports, type Readers, scanTeamSkills, withTeamSkills } from "./teamskills";
 import { applyPlacement, emptyPlacement, type Placement, type PlacementRun, planPlacement } from "./placement";
@@ -348,12 +348,24 @@ export const targetId = (adapter: Adapter, target: Target) =>
 export function allProjects(machine: Machine, adapters: Adapter[] = Object.values(ADAPTERS), warn?: (msg: string) => void, cut?: (c: WalkCut) => void) {
   const known = adapters.flatMap((a) => a.knownDirs?.(machine) ?? []);
   const home = canonical(machine.home);
-  return listProjects(machineRoots(machine), known, warn, cut).filter((p) => {
+  return listProjects(machineRoots(machine), known, warn, cut, undefined, noScanFor(machine)).filter((p) => {
     if (serviceDir(p.abs)) return false;
     if (!inside(home, p.abs)) return true;
     warn?.(`${p.rel} пропущен: проект содержит домашний каталог (для дома — --global)`);
     return false;
   });
+}
+
+// Папки no_scan этой машины (круг 13f): обход в них не заходит. Проекты внутри, которые уже есть в учёте (git-репо, куда
+// miksy писал: sync в папке проекта — поиском вверх), остаются проектами — sync --all, clean --all и doctor их не теряют
+function noScanFor(machine: Machine): { hide: NoScanId[]; kept: string[] } {
+  const hide = noScanIds(noScanDirs(machine));
+  if (!hide.length) return { hide, kept: [] };
+  let dirs: string[] = [];
+  try { dirs = [...new Set(Object.keys(loadManifest().targets).map((id) => id.slice(id.indexOf("|") + 1)))].filter((d) => d !== "global"); }
+  catch { /* учёт не читается — ошибку покажут sync и doctor */ }
+  const kept = dirs.filter((d) => existsSync(join(d, ".git")) && hide.some((h) => inside(pathKey(d), h.real)));
+  return { hide, kept };
 }
 
 // Все цели workspace: группы (сверху вниз — их учёт обновляется раньше целей ниже) и проекты;

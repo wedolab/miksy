@@ -7,6 +7,9 @@ workspace: ~/Projects      # корень workspace (на Windows, наприм�
 #   - { path: "/Volumes/Data/Clients", tree: Clients }
 vars:                      # пути к программам, на которые ссылаются ваши MCP: ${ИМЯ}
   PYTHON: /usr/bin/python3
+# Папки, куда поиск проектов не заходит (данные, архивы): от основного корня, полный путь или с ~.
+# Проще командой: miksy root skip <папка>
+# no_scan: [Data, ~/work/archive]
 # Агенты, установленные на этой машине: для них работают sync/clean/doctor без --agent
 agents: [claude, codex, opencode, antigravity]
 # Доверие проектам, куда miksy доставил конфигурацию (по умолчанию включено).

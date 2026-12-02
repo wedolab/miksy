@@ -5,14 +5,14 @@ import type { Adapter, TeamStatus, UserEntry } from "./adapter";
 import { userText } from "./userentries";
 import { projectNotes, teamNotesLine, teamSummary } from "./teammcp";
 import { type Action, plan, verifyMerges } from "./apply";
-import { allLayerMcp, allLayerSkillNames, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, secretsProblems, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, type WalkCut } from "./load";
+import { allLayerMcp, allLayerSkillNames, caseTwins, configRoot, ENGINE, ignoredLayerParts, ignoredText, layerSecrets, SKILL_SECRETS_ADVICE, legacyAgentNames, declaredSkillSecrets, loadLayer, loadMap, loadSecrets, secretsProblems, orphanTreeDirs, configScan, WIDE_SKILL_SECRETS, wideSkillSecrets, SHALLOW_LEVELS, noScanDirs, type WalkCut } from "./load";
 import { machineRoots, rootText } from "./roots";
 import { engineVersion, newerLedger, oldBun } from "./version";
 import { splitInstructions } from "./instructions";
 import { blocksOf as blocksWithMachine, machineId, machineUnknown } from "./machineid";
 import { emptyState, ManifestError, type Manifest, type TargetState, otherOwners, splitState, strandedPaths } from "./manifest";
 import type { Move } from "./relocate";
-import { fold, pathKey, quoteArg, slash, realPath } from "./paths";
+import { fold, inside, pathKey, quoteArg, slash, realPath } from "./paths";
 import { homePath, shownPath } from "./agentdirs";
 import { foreignMcp, foreignSkills } from "./foreign";
 import { connectHint, detectAgents } from "./agentid";
@@ -523,8 +523,17 @@ export function doctor(adapters: Adapter[], machine: Machine, verbose: boolean, 
     const n = (x: number) => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
     info.push(`Поиск проектов остановлен (${cuts.length}) — глубже ${SHALLOW_LEVELS} уровней от корня miksy просматривает не больше ${n(cuts[0].budget)} папок, проекты дальше могли не найтись:`,
       ...cuts.map((c) => `  ${c.root}${c.heavy.length ? ` — больше всего папок в ${c.heavy.map(([p, k]) => `${p} (${n(k)})`).join(", ")}` : ""}`),
-      "  Проект там — запустите miksy sync в его папке; большие папки без проектов (данные, архивы) лучше держать вне workspace.");
+      "  Проект там — запустите miksy sync в его папке.");
+    // Самая тяжёлая папка без найденных проектов — готовая команда no_scan (круг 13f); с проектами — не советуем
+    const quiet = cuts.flatMap((c) => c.heavy.map(([rel]) => `${c.root.replace(/\/$/, "")}/${rel}`)).filter((d) => !projects.some((p) => inside(p.abs, d)));
+    info.push(quiet.length
+      ? `  Папка без проектов (данные, архивы) — miksy может её не просматривать: miksy root skip ${quoteArg(quiet[0])}`
+      : "  Большие папки без проектов (данные, архивы) — miksy root skip <папка>: поиск проектов в неё не заходит.");
   }
+  // Папки no_scan, которых нет на диске (диск не подключён или папку убрали): не ошибка — справка (круг 13f)
+  const absentNoScan = noScanDirs(machine).filter((d) => !existsSync(d.abs));
+  if (absentNoScan.length) info.push(`Папки из no_scan (local/machine.yaml) не найдены (${absentNoScan.length}) — диск не подключён или папку убрали; убрать из списка — miksy root skip <путь> --remove:`,
+    ...absentNoScan.map((d) => `  ${d.given}${d.given !== d.abs ? ` (${d.abs})` : ""}`));
   const unread = ignoredLayerParts();
   if (unread.length) info.push(`Не читается: ${ignoredText(unread)}`);
   if (unused.length) info.push(`Слои, которые на этой машине ни к чему не применяются (проектов нет): ${unused.join(", ")}`);

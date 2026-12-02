@@ -113,6 +113,9 @@ export interface Machine {
   // Skills, выключенные на этой машине (local/machine.yaml skill_off, miksy skill off; круг 12u): не доставляются ни
   // глобально, ни в проекты, импорт командных skills с этим именем — тоже
   skillOff?: string[];
+  // Папки, куда поиск проектов не заходит (local/machine.yaml no_scan, miksy root skip; круг 13f) — как записаны: путь
+  // абсолютный, с ~ или от основного корня (src/load.ts noScanDirs)
+  noScan?: string[];
   // Папки настроек агентов не в стандартном месте (src/agentdirs.ts; круг 12m): id → папка. Нет — стандартные
   agentDirs?: Record<string, AgentDir>;
   // Куда miksy писал прошлый раз (учёт: Manifest.agentDirs) — корень записи при переезде папки
