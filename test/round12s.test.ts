@@ -37,7 +37,7 @@ function world(agents = ["claude", "codex", "opencode", "antigravity"], mcpJson?
   return { ...f, app, sync };
 }
 const codexServers = (app: string) => parseToml(readFileSync(`${app}/.codex/config.toml`, "utf8")).mcp_servers ?? {};
-const opencodeServers = (app: string) => readJsoncText(readFileSync(`${app}/opencode.json`, "utf8")).mcp ?? {};
+const opencodeServers = (app: string) => readJsoncText(readFileSync(`${app}/opencode.json`, "utf8")).mcp?.servers ?? {};
 const agyServers = (app: string) => JSON.parse(readFileSync(`${app}/.agents/plugins/miksy/mcp_config.json`, "utf8")).mcpServers ?? {};
 const teamSpecs = (config: string) => {
   const out: string[] = [];
@@ -124,8 +124,9 @@ describe("12s: каждый источник — каждому получате
     expect(codexServers(w.app).oc.env_vars).toEqual(["MIKSY_CONFIG", "TEAM_VAR"]);
     expect(agyServers(w.app).oc).toEqual({ command: "miksy", args: ["mcp", "antigravity", "Org/p1", "oc"] });
     // opencode читает этот файл сам: в нём только сервер команды
-    expect(Object.keys(opencodeServers(w.app))).toEqual(["oc"]);
-    expect(opencodeServers(w.app).oc.command[0]).toBe(BUN);
+    // (сервер команды — в прежней форме mcp.<имя>; miksy в файл не добавил ничего ни в одной форме)
+    expect(Object.keys(readJsoncText(readFileSync(`${w.app}/opencode.json`, "utf8")).mcp)).toEqual(["oc"]);
+    expect(readJsoncText(readFileSync(`${w.app}/opencode.json`, "utf8")).mcp.oc.command[0]).toBe(BUN);
   });
 
   test(".codex/config.toml команды: Claude, opencode, Antigravity получают, Codex — нет; env_vars — из окружения", () => {

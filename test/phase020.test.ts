@@ -26,7 +26,7 @@ describe("opencode, поставленный официальным устано
     put(exe, "not a program\n");
     const notes = () => environment({ env: { PATH: bin }, home: `${dir}/home`, os, bun: process.execPath, agents: ["opencode"], engine: `${dir}/engine`, config: `${dir}/config` });
     expect(opencodeMajor(exe)).toBe(1);
-    expect(notes()).toEqual([`opencode ~/.opencode/bin/${win ? "opencode.exe" : "opencode"} — версия 1.x, а miksy пишет настройки в формате opencode 2.x: обновите opencode`]);
+    expect(notes()).toEqual([`opencode ~/.opencode/bin/${win ? "opencode.exe" : "opencode"} — версия 1.x: обновите opencode. Пока здесь 1.x, MCP-серверы miksy пишет в прежней форме opencode (mcp.<имя>), после обновления sync перепишет их в новую (mcp.servers.<имя>)`]);
     // Установщик 2.x: команда совместимости opencode2 — скрипт, запускающий opencode рядом
     const shim = `${bin}/${win ? "opencode2.cmd" : "opencode2"}`;
     put(shim, win ? '@echo off\r\n"%~dp0opencode.exe" %*\r\nexit /b %errorlevel%\r\n' : '#!/bin/sh\nexec "$(dirname "$0")/opencode" "$@"\n');

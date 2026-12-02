@@ -3,6 +3,10 @@
 import type { TeamDef, TeamRead } from "../../src/adapter";
 import { readJsoncText } from "../../src/jsonc";
 import { extraKey, isObj, isStr, strList, strMap, why } from "../../src/teamdef";
+import { mcpEntries } from "./forms";
+
+// Поля, которые на запуск у других агентов не влияют (сроки ожидания; codemode, pool, protocol — настройки самого opencode 2)
+const QUIET = ["enabled", "disabled", "timeout", "codemode", "pool", "protocol"];
 
 class Skip extends Error {}
 const conv = (s: string) => {
@@ -14,19 +18,23 @@ const convMap = (m: Record<string, string>) => Object.fromEntries(Object.entries
 
 function one(d: unknown): TeamDef | { why: string } {
   if (!isObj(d)) return why("определение — не объект");
+  // Обе формы (круг 12y): прежняя — enabled: false, новая — disabled: true
   if (d.enabled === false) return why("выключен в файле команды (enabled: false)");
+  if (d.disabled === true) return why("выключен в файле команды (disabled: true)");
   if (d.oauth !== undefined && d.oauth !== false) return why("настройка входа OAuth (oauth) — у других агентов её нет");
   try {
     if (d.type === "local") {
-      const k = extraKey(d, ["type", "command", "environment", "enabled", "timeout"]);
+      const k = extraKey(d, ["type", "command", "environment", "cwd", ...QUIET]);
       if (k) return why(`поле ${k} — у других агентов его нет`);
       if (!strList(d.command) || !d.command.length || !d.command[0]) return why("command — не список строк");
       if (d.environment !== undefined && !strMap(d.environment)) return why("environment — не словарь строк");
+      if (d.cwd !== undefined && !isStr(d.cwd)) return why("cwd — не строка");
       const [command, ...args] = d.command.map(conv);
-      return { command, ...(args.length && { args }), ...(d.environment && Object.keys(d.environment).length && { env: convMap(d.environment) }) };
+      // cwd: относительный — от папки проекта (у opencode — от workspace, она же папка проекта)
+      return { command, ...(args.length && { args }), ...(d.environment && Object.keys(d.environment).length && { env: convMap(d.environment) }), ...(d.cwd && { cwd: conv(d.cwd) }) };
     }
     if (d.type === "remote") {
-      const k = extraKey(d, ["type", "url", "headers", "enabled", "timeout", "oauth"]);
+      const k = extraKey(d, ["type", "url", "headers", "oauth", ...QUIET]);
       if (k) return why(`поле ${k} — у других агентов его нет`);
       if (!isStr(d.url) || !d.url) return why("нет url");
       if (d.headers !== undefined && !strMap(d.headers)) return why("headers — не словарь строк");
@@ -44,7 +52,8 @@ export function readOpencodeConfig(text: string): TeamRead {
   if (!isObj(doc)) throw new Error("не объект JSON");
   const servers = doc.mcp ?? {};
   if (!isObj(servers)) throw new Error("mcp — не объект");
-  return Object.fromEntries(Object.entries(servers).map(([n, d]) => [n, one(d)]));
+  // Обе формы (круг 12y): mcp.servers.<имя> и прежняя mcp.<имя>; одно имя в обеих — новая (как у opencode 2)
+  return Object.fromEntries(Object.entries(mcpEntries(servers)).map(([n, { def }]) => [n, one(def)]));
 }
 
 // Запись сервера в конфиге агента в общей форму (круг 12t: совпадение по смыслу, повтор под другим именем); null —

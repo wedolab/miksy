@@ -33,7 +33,7 @@ function world(agents: string[], servers: object, file = ".mcp.json") {
   return { ...f, app, sync };
 }
 const codex = (app: string) => parseToml(readFileSync(`${app}/.codex/config.toml`, "utf8")).mcp_servers ?? {};
-const opencode = (app: string) => readJsoncText(readFileSync(`${app}/opencode.json`, "utf8")).mcp ?? {};
+const opencode = (app: string) => readJsoncText(readFileSync(`${app}/opencode.json`, "utf8")).mcp?.servers ?? {};
 const agy = (app: string) => JSON.parse(readFileSync(`${app}/.agents/plugins/miksy/mcp_config.json`, "utf8")).mcpServers ?? {};
 const claudeLocal = (home: string, app: string) => {
   const doc = JSON.parse(readFileSync(`${home}/.claude.json`, "utf8"));

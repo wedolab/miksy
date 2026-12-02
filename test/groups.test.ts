@@ -85,7 +85,7 @@ describe("2в/2: что получает группа", () => {
     expect(claudeJson.projects[key].mcpServers.ctx).toBeDefined();
     expect(claudeJson.projects[key].hasTrustDialogAccepted).toBe(true);
     expect(read(`${f.home}/.codex/config.toml`)).toContain('trust_level = "trusted"');
-    expect(JSON.parse(read(`${g}/opencode.json`)).mcp.ctx).toBeDefined();
+    expect(JSON.parse(read(`${g}/opencode.json`)).mcp.servers.ctx).toBeDefined();
     expect(existsSync(`${g}/.git`)).toBe(false);
   }, 60000);
 

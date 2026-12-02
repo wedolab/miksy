@@ -39,7 +39,7 @@ describe("opencode", () => {
     const r = opencode.render(cfg, { scope: "global" }, machine);
     expect(r.files).toContainEqual(expect.objectContaining({ base: "home", path: ".config/opencode/AGENTS.md", content: expect.stringContaining("Сгенерировано miksy") }));
     expect(r.files).toContainEqual({ base: "home", path: ".config/opencode/skills/s/sub/x.txt", mode: "own", content: "resource\n" });
-    expect(r.files).toContainEqual({ base: "home", path: ".config/opencode/opencode.json", mode: "merge", format: "json", key: ["mcp"], data: { ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } } });
+    expect(r.files).toContainEqual({ base: "home", path: ".config/opencode/opencode.json", mode: "merge", format: "json", key: ["mcp", "servers"], legacy: ["mcp"], data: { ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } } });
     expect(r.warnings).toEqual([]);
   });
 
@@ -47,7 +47,7 @@ describe("opencode", () => {
     const { cfg, machine, home } = fixture();
     writeFileSync(join(home, ".config", "opencode", "opencode.jsonc"), JSON.stringify({ instructions: ["~/extra.md"] }));
     const r = opencode.render(cfg, { scope: "global" }, machine);
-    expect(r.files).toContainEqual(expect.objectContaining({ base: "home", path: ".config/opencode/opencode.jsonc", mode: "merge", key: ["mcp"] }));
+    expect(r.files).toContainEqual(expect.objectContaining({ base: "home", path: ".config/opencode/opencode.jsonc", mode: "merge", key: ["mcp", "servers"], legacy: ["mcp"] }));
     expect(r.warnings.join("\n")).toContain("instructions");
   });
 
@@ -58,7 +58,7 @@ describe("opencode", () => {
     mkdirSync(join(home, ".claude", "skills", "s"), { recursive: true });
     writeFileSync(join(home, ".claude", "skills", "s", "SKILL.md"), "dup\n");
     const r = opencode.render(cfg, { scope: "global" }, machine);
-    expect(r.files).toContainEqual(expect.objectContaining({ base: "home", path: ".config/opencode/opencode.json", mode: "merge", key: ["mcp"] }));
+    expect(r.files).toContainEqual(expect.objectContaining({ base: "home", path: ".config/opencode/opencode.json", mode: "merge", key: ["mcp", "servers"], legacy: ["mcp"] }));
     expect(r.warnings.join("\n")).not.toContain("строгий JSON");
     expect(r.warnings.join("\n")).toContain("duplicate skill name");
   });
@@ -70,11 +70,11 @@ describe("opencode", () => {
     expect(r.files.some((f) => f.path.startsWith("AGENTS"))).toBe(false);
     expect(r.files).toContainEqual({ base: "project", path: ".opencode/miksy.md", mode: "own", content: expect.stringContaining("Сгенерировано miksy") });
     expect(r.files).toContainEqual({
-      base: "project", path: "opencode.json", mode: "own", mcp: { format: "json", key: "mcp" },
+      base: "project", path: "opencode.json", mode: "own", mcp: { format: "json", key: ["mcp", "servers"], legacy: ["mcp"] },
       content: JSON.stringify({
         $schema: "https://opencode.ai/config.json",
         instructions: [".opencode/miksy.md"],
-        mcp: { ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } },
+        mcp: { servers: { ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } } },
       }, null, 2) + "\n",
     });
     expect(r.files).toContainEqual(expect.objectContaining({ base: "project", path: ".opencode/skills/s/SKILL.md" }));
@@ -84,8 +84,8 @@ describe("opencode", () => {
     const { cfg, machine, project } = fixture();
     const r = opencode.render({ ...cfg, instructions: [] }, { scope: "project", dir: project, rel: "project" }, machine);
     expect(r.files).toContainEqual({
-      base: "project", path: "opencode.json", mode: "own", mcp: { format: "json", key: "mcp" },
-      content: JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } } }, null, 2) + "\n",
+      base: "project", path: "opencode.json", mode: "own", mcp: { format: "json", key: ["mcp", "servers"], legacy: ["mcp"] },
+      content: JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { servers: { ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } } } }, null, 2) + "\n",
     });
     expect(r.files.some((f) => f.path === ".opencode/miksy.md")).toBe(false);
   });
@@ -96,7 +96,7 @@ describe("opencode", () => {
     const r = opencode.render(cfg, { scope: "project", dir: project, rel: "project" }, machine, { ownedFiles: [join(project, "opencode.json").replaceAll("\\", "/")] });
     const own = r.files.find((f) => f.path === "opencode.json");
     expect(own?.mode).toBe("own");
-    expect(JSON.parse(own!.content).mcp).toEqual({ ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } });
+    expect(JSON.parse(own!.content).mcp.servers).toEqual({ ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } });
     expect(r.warnings).toEqual([]);
   });
 
@@ -106,7 +106,7 @@ describe("opencode", () => {
     const r = opencode.render(cfg, { scope: "project", dir: project, rel: "project" }, machine);
     expect(r.warnings.join("\n")).toContain("не от miksy");
     expect(r.files.some((f) => f.path === ".opencode/miksy.md")).toBe(false);
-    expect(r.files).toContainEqual(expect.objectContaining({ base: "project", path: "opencode.json", mode: "merge", key: ["mcp"] }));
+    expect(r.files).toContainEqual(expect.objectContaining({ base: "project", path: "opencode.json", mode: "merge", key: ["mcp", "servers"], legacy: ["mcp"] }));
   });
 
   test("проект: командный .opencode/opencode.json, корень свободен — свой корневой opencode.json (own)", () => {

@@ -27,8 +27,15 @@ export type Inherits = { rules?: boolean; skills?: boolean; mcp?: boolean };
 // team — файл импортированного командного skill (копия командного содержимого, не личный файл).
 // skillSecret — копия файла-секрета skill слоя («<skill>/<файл>»; skillFiles): секрет хранится не только в local/ (круг 11i-2).
 export type RenderedFile = { sensitive?: boolean } & (
-  | { base: "home" | "project" | "local"; path: string; mode: "own"; content: string; block?: boolean; executable?: boolean; team?: boolean; skillSecret?: string; mcp?: { format: "json" | "toml"; key: string } }
+  | { base: "home" | "project" | "local"; path: string; mode: "own"; content: string; block?: boolean; executable?: boolean; team?: boolean; skillSecret?: string;
+      // MCP в своём файле: формат и где серверы — ключ верхнего уровня или путь (opencode 2: ["mcp", "servers"])
+      // legacy — прежнее место серверов (оттуда keep берёт пропущенный сервер, записанный раньше)
+      mcp?: { format: "json" | "toml"; key: string | string[]; legacy?: string[] } }
   | { base: "home" | "project"; path: string; mode: "merge"; format: "json" | "toml"; key: string[]; data: unknown; optional?: boolean; secretKeys?: string[];
+      // Прежнее место тех же имён в этом файле (JSON; круг 12y — opencode: mcp.<имя> → mcp.servers.<имя>): свои записи
+      // оттуда переносятся (прежние убираются), запись пользователя с тем же именем — по правилам 12t (та же — под учёт и
+      // переносится, другая — остаётся его, своя не пишется, справка с --take)
+      legacy?: string[];
       // TOML (круг 12t): ключи верхнего уровня, которыми miksy владеет в файле пользователя (Codex — правила), и как их
       // назвать человеку
       fields?: Record<string, { value: string; title: string }> });
@@ -52,6 +59,9 @@ export interface RenderResult {
   persistent?: string[];
   // Предупреждения, которые doctor показывает справочно (действие пользователя в агенте, не miksy)
   advice?: string[];
+  // Сведения для doctor («Справочно»), sync их не печатает: делать ничего не нужно (круг 12y — записи пользователя в
+  // прежней форме opencode)
+  info?: string[];
   // Справка плана: что miksy сознательно не записал и почему, когда делать пользователю нечего (skills через ссылку
   // команды; круг 12q) — заполняет plan; sync печатает «справка: …», doctor — в «Справочно», код выхода не меняется
   notes?: string[];
@@ -138,6 +148,9 @@ export interface Adapter {
   // Заголовки HTTP-сервера команды со ссылками (общая форма) — в форме агента, который раскрывает переменные в заголовках
   // сам (круг 12x: без моста miksy, DESIGN §1): headers — в обычное поле заголовков агента, raw — особые поля записи
   // (Codex: bearer_token_env_var, env_http_headers). null — хоть одну ссылку агент не раскроет: мост. Нет метода — мост
+  // Свой файл на диске и тот, что miksy запишет сейчас, — одно и то же по смыслу, отличается только представление (круг 12y:
+  // форма серверов opencode другой версии на машине с общей папкой) — не правка: перезаписывается без конфликта
+  sameOwn?(disk: string, content: string): boolean;
   teamHeaders?(headers: Record<string, string>): { headers: Record<string, string>; raw?: Record<string, unknown> } | null;
   // MCP, которые агент заводит сам для своей работы (не пользовательские) — doctor их не показывает
   internalMcp?: string[];

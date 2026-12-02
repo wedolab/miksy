@@ -35,7 +35,7 @@ describe("opencode: own или merge — по учёту", () => {
     expect(again.filter((a) => a.kind !== "exclude")).toEqual([]);
     apply(again, state);
     expect(readFileSync(`${f.project}/opencode.json`, "utf8")).toBe(before);
-    expect(JSON.parse(before).mcp.ctx.url).toBe("https://ctx");
+    expect(JSON.parse(before).mcp.servers.ctx.url).toBe("https://ctx");
   });
 
   test("файл с меткой miksy, но не из учёта — чужой: только merge поимённо", () => {

@@ -74,8 +74,8 @@ describe("opencode: JSONC на поддельной системе (круг 11y
       const after = text(file);
       const want = parseJsonc(original).value as Record<string, any>;
       const got = parseJsonc(after).value as Record<string, any>;
-      expect({ ...got, mcp: Object.fromEntries(Object.entries(got.mcp).filter(([k]) => k !== "tok")) }).toEqual({ ...want, mcp: want.mcp ?? {} });
-      expect(got.mcp.tok.command).toEqual(["tok-server"]);
+      expect({ ...got, mcp: Object.fromEntries(Object.entries(got.mcp).filter(([k]) => k !== "servers")) }).toEqual({ ...want, mcp: want.mcp ?? {} });
+      expect(got.mcp.servers.tok.command).toEqual(["tok-server"]);
       // Отличие от исходного — только вставка: снять её из текста — исходный побайтно
       expect(editToValue(after, got, want)).toBe(original);
       const again = f.run(["sync", "--global"]);
@@ -92,7 +92,7 @@ describe("opencode: JSONC на поддельной системе (круг 11y
     put(`${f.config}/layers/tree/mcp/tok.yaml`, "name: tok\ncommand: tok-server\n");
     put(`${p}/opencode.jsonc`, original);
     expectCode(f.run(["sync", p]), 0);
-    expect((parseJsonc(text(`${p}/opencode.jsonc`)).value as any).mcp.tok.command).toEqual(["tok-server"]);
+    expect((parseJsonc(text(`${p}/opencode.jsonc`)).value as any).mcp?.servers?.tok.command).toEqual(["tok-server"]);
     expectCode(f.run(["clean", p]), 0);
     expect(text(`${p}/opencode.jsonc`)).toBe(original);
   }, 60000);
@@ -102,16 +102,16 @@ describe("opencode: JSONC на поддельной системе (круг 11y
     const file = `${f.home}/.config/opencode/opencode.json`;
     put(file, '{\n  "mcp": {\n    "mine": { "type": "local", "command": ["mine"] }\n  }\n}\n');
     expectCode(f.run(["sync", "--global"]), 0);
-    expect((parseJsonc(text(file)).value as any).mcp.tok).toBeTruthy();
+    expect((parseJsonc(text(file)).value as any).mcp?.servers?.tok).toBeTruthy();
     // Пользователь закомментировал сервер miksy
     writeFileSync(file, '{\n  "mcp": {\n    "mine": { "type": "local", "command": ["mine"] }\n    // , "tok": { "type": "local", "command": ["tok-server"] }\n  }\n}\n');
     const r = f.run(["sync", "--global"]);
     const m = r.out.match(/выключить его на этой машине — miksy (mcp off \S+)/);
-    expect({ code: r.code, warn: r.out.includes(`сервер tok закомментирован в ${file}`), back: !!(parseJsonc(text(file)).value as any).mcp.tok, cmd: m?.[1] }, said(r))
+    expect({ code: r.code, warn: r.out.includes(`сервер tok закомментирован в ${file}`), back: !!(parseJsonc(text(file)).value as any).mcp?.servers?.tok, cmd: m?.[1] }, said(r))
       .toEqual({ code: 0, warn: true, back: true, cmd: "mcp off tok" });
     expectCode(f.run(m![1].split(" ")), 0);
     const s = f.run(["sync", "--global"]);
-    expect({ code: s.code, gone: !(parseJsonc(text(file)).value as any).mcp.tok, comment: text(file).includes("// ") }, said(s)).toEqual({ code: 0, gone: true, comment: true });
+    expect({ code: s.code, gone: !(parseJsonc(text(file)).value as any).mcp?.servers?.tok, comment: text(file).includes("// ") }, said(s)).toEqual({ code: 0, gone: true, comment: true });
   }, 90000);
 
   test("битый JSONC — конфликт со строкой, файл не тронут; оба файла .json и .jsonc — сливается в .json, предупреждение", () => {
@@ -124,7 +124,7 @@ describe("opencode: JSONC на поддельной системе (круг 11y
     put(`${dir}/opencode.json`, '{\n  // json\n  "mcp": {}\n}\n');
     put(`${dir}/opencode.jsonc`, '{ "model": "y" }\n');
     const both = f.run(["sync", "--global"]);
-    expect({ code: both.code, json: !!(parseJsonc(text(`${dir}/opencode.json`)).value as any).mcp.tok, jsonc: text(`${dir}/opencode.jsonc`), warn: both.out.includes("opencode.jsonc тоже загрузится — позже, и его серверы с теми же именами перекроют серверы miksy") }, said(both))
+    expect({ code: both.code, json: !!(parseJsonc(text(`${dir}/opencode.json`)).value as any).mcp?.servers?.tok, jsonc: text(`${dir}/opencode.jsonc`), warn: both.out.includes("opencode.jsonc тоже загрузится — позже, и его серверы с теми же именами перекроют серверы miksy") }, said(both))
       .toEqual({ code: 0, json: true, jsonc: '{ "model": "y" }\n', warn: true });
   }, 60000);
 
@@ -153,9 +153,12 @@ describe("правка, которая не сходится с ожидаемы
     const file = `${f.home}/.config/opencode/opencode.json`;
     put(file, '{\n  "mcp": {}\n}\n');
     expectCode(f.run(["sync", "--global"]), 0);
-    writeFileSync(file, DUP);
+    // Серверы miksy — в новой форме opencode (mcp.servers, круг 12y)
+    // (сервер пользователя рядом — иначе опустевший servers уходит целиком вместе с обоими ключами)
+    const dup = DUP.replace('"mcp": {', '"mcp": { "servers": { "mine": { "type": "local", "command": ["m"] },').replace("\n  }\n}\n", "\n  } }\n}\n");
+    writeFileSync(file, dup);
     const c = f.run(["clean", "--global"]);
-    expect({ conflict: c.out.includes("не могу изменить файл, сохранив его вид"), same: text(file) === DUP }, said(c)).toEqual({ conflict: true, same: true });
+    expect({ conflict: c.out.includes("не могу изменить файл, сохранив его вид"), same: text(file) === dup }, said(c)).toEqual({ conflict: true, same: true });
   }, 60000);
 
   test("apply: перед записью та же проверка — ошибка, файл не тронут", () => {

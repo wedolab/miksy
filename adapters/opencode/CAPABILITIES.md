@@ -34,9 +34,9 @@ miksy пишет настройки в формате **2.x**. `doctor` и ма�
 | Skills глобально | `~/.config/opencode/skills/`; также сам читает `~/.claude/skills`, `~/.agents/skills` | Own-файлы `~/.config/opencode/skills/<имя>/`; если skill уже есть в `~/.claude/skills` — предупреждение о дубле | Вживую: 1.18.19 Windows, 1.19.1 macOS |
 | Skills проекта | `.agents/skills`, `.claude/skills`, `.opencode/skills`, `.opencode/skill`; `skills.paths` (относительный и абсолютный) | Own-файлы `.opencode/skills/<имя>/`; копии нет, если skill от miksy уже лежит в `.claude/skills` или `.agents/skills` (план размещения, круг 12r). Во всех каталогах — и глубже, id — имя папки, `name` любой (2.1.4 Mac, `/api/skill`, 12r) | Вживую: 1.18.19 Windows, 1.19.1 macOS |
 | Импорт командных skills | Командные skills в `.agents/skills`/`.claude/skills` видит сам | Не включён: sync сообщает, сколько командных skills opencode не видит | По коду |
-| MCP глобально | `~/.config/opencode/opencode.json[c]` → `mcp` | Merge по именам внутри `mcp`; JSON и JSONC — правка на месте, комментарии и оформление файла сохраняются | Вживую: 1.18.19 Windows, 1.19.1 macOS |
-| MCP проекта | корневой `opencode.json`, `.opencode/opencode.json` (сливаются, `.opencode` грузится позже) | Свой корневой `opencode.json` целиком; корень занят чужим — merge по именам внутри `mcp` | Вживую: 1.18.19 Windows, 1.19.1 macOS |
-| Формат сервера | `mcp.<имя>`: `type: "local"\|"remote"`, `command` — массив, `environment` (не `env`), `headers`, `enabled: false` | Пишет форму `mcp.<имя>`; `agents.opencode` слоя может дополнить или выключить (`skip`) | Вживую: 1.18.19 и 2.0.32 Windows, 1.19.1 macOS |
+| MCP глобально | `~/.config/opencode/opencode.json[c]` → `mcp.servers` (2.x; прежняя форма `mcp` тоже читается) | Merge по именам внутри `mcp.servers` (на машине с opencode 1.x — внутри `mcp`); JSON и JSONC — правка на месте, комментарии и оформление файла сохраняются | Вживую: 1.18.19 Windows, 1.19.1 macOS |
+| MCP проекта | корневой `opencode.json`, `.opencode/opencode.json` (сливаются, `.opencode` грузится позже) | Свой корневой `opencode.json` целиком; корень занят чужим — merge по именам внутри `mcp.servers` (1.x — `mcp`) | Вживую: 1.18.19 Windows, 1.19.1 macOS |
+| Формат сервера | 2.x — `mcp.servers.<имя>`: `type: "local"\|"remote"`, `command` — массив, `environment` (не `env`), `cwd`, `headers`, `disabled: true`, `timeout` — объект `{startup, catalog, execution}` (мс), `oauth` — snake_case; прежняя `mcp.<имя>` (`enabled: false`, `timeout` — число, oauth — camelCase) — устаревшая, но читается | По версии opencode этой машины: 1.x — прежняя форма, 2.x и неизвестная — новая (круг 12y). `agents.opencode.raw` слоя приводится к новой: `enabled` → `disabled` (`enabled` не пишется никогда), `timeout`-число → `{catalog, execution}`, oauth — snake_case; `skip` — как раньше | Вживую: 2.1.4 macOS (12y), 1.18.19 и 2.0.32 Windows, 1.19.1 macOS |
 | stdio с секретом | `command` запускает `.cmd`/sh напрямую | глобально — `{"type":"local","command":["<local/run/opencode/<цель>/<сервер>-stdio-<хеш>.cmd\|.sh>"]}`; в проекте — `["miksy", "mcp", …]` (ниже) | Вживую: 1.18.19 и 2.0.32 Windows (без окон), 1.19.1 macOS |
 | HTTP с секретом в заголовке | `{file:путь}` в `headers` — opencode читает файл сам | глобально — `"Authorization": "Bearer {file:<local/secrets/ИМЯ>}"` (только для секрета, файл которого создаёт этот sync); в проекте — мост через `miksy mcp … --bridge` (ниже) | Вживую: 1.18.19, 2.0.32, 2.1.4 Windows, 1.19.1 macOS |
 | HTTP с секретом в URL | — | Мост `src/bridge.ts` через stdio-обёртку (как у Antigravity) | Вживую: 2.0.32 Windows, 1.19.1 macOS |
@@ -69,8 +69,22 @@ miksy пишет настройки в формате **2.x**. `doctor` и ма�
   Невалидный файл — конфликт со строкой и столбцом ошибки. Пустой файл (0 байт) считается `{}`. Несколько
   конфигов в одном каталоге — предупреждение (`opencode.jsonc` грузится после `opencode.json` и перекрывает
   серверы с теми же именами; проверено вживую, 2.1.4).
-- opencode 2.x документирует форму `mcp.servers.<имя>`; miksy пишет прежнюю `mcp.<имя>` — 2.1.4 её читает
-  (в том числе рядом с `servers` в одном файле), переход — BACKLOG.
+- Форма серверов (круг 12y). Схема opencode.ai/config.json: `mcp.servers.<имя>`; прежняя `mcp.<имя>` — `additionalProperties`
+  с `deprecated: true`. Руководство migrate-v1: V2 читает V1 и смесь форм в одном `mcp`; `timeout: N` → `{catalog: N,
+  execution: N}`; oauth `clientId` → `client_id` и т. п. Вживую (2.1.4 macOS, песочница, `mcp list`, `debug config`, журнал
+  заглушек): одно имя в обеих формах — запускается новая, прежняя пропускается; `disabled: true` — выключен; прежний
+  `enabled: false` — выключен (`debug config` показывает его как `disabled`); **`enabled: false` внутри новой формы
+  игнорируется — сервер запускается**.
+- Какую форму пишет miksy — по версии opencode этой машины (`opencodeMajor`, первый в PATH): 1.x — прежнюю (1.18.19 на
+  Windows с новой не стартует), 2.x и неизвестная — новую. Свои прежние записи sync переносит (ядро:
+  `RenderedFile.legacy`): прежняя убирается, новая пишется; своя прежняя, изменённая после sync, и запись пользователя с тем
+  же именем — по правилам 12t (та же по смыслу — переносится, другая — остаётся его, справка `--take`; повтор под другим
+  именем — `--drop`). Остальные записи пользователя в прежней форме не трогаются — doctor, «Справочно», строка на файл.
+  Сервер с именем `servers` в прежней форме занимает место новой — файл остаётся в прежней форме, со справкой. Свой
+  `opencode.json`, переписанный другой машиной в другой форме (общая папка, opencode 1.x и 2.x), — не конфликт: `записать
+  (форма другой машины)` (`sameOwn`).
+- Файлы команды (12s), записи пользователя (12t), текущее состояние (adopt, foreign, doctor) читаются в обеих формах; в
+  новой — `disabled`, `cwd` (относительный — от папки проекта), `codemode`, `pool`, `protocol` не мешают передаче.
 - Пропущенный сервер (нет переменной) остаётся как был (keep), старая версия сверяется по хешу.
   Исключение — сервер с `{file:}` на отсутствующий файл секрета (`noKeep`): с ним opencode не
   стартует вовсе, поэтому сервер убирается с предупреждением.
@@ -92,7 +106,7 @@ miksy пишет настройки в формате **2.x**. `doctor` и ма�
 | Skills родителей | все родители, и в git-проекте; ближний перекрывает | без git — родители; в git — свои |
 | Одноимённый MCP в группе и ниже | один сервер (ближний) | так же |
 | `sync --all` с группами: правила ровно один раз | да (группа, вложенная группа, git-проект) | группа и git-проект — да; вложенная группа без git — правила групп выше дважды |
-| Форма `mcp.servers.<имя>` | принимается, в `debug config` так и показывается (1.18.19 на Windows — конфиг невалиден, opencode не стартует) | принимается |
+| Форма `mcp.servers.<имя>` | принимается, в `debug config` так и показывается (1.18.19 на Windows — конфиг невалиден, opencode не стартует); miksy пишет её на 2.x | принимается; miksy на 1.x пишет прежнюю `mcp.<имя>` |
 | Фоновый сервис | CLI запускает `opencode serve --service`, который переживает CLI и держит MCP-серверы | не отмечен |
 | `debug skill` | нет | есть |
 

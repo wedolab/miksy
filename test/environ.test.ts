@@ -89,7 +89,7 @@ describe("окружение: несколько установок", () => {
     expect(opencodeMajor(bin)).toBeNull();
     const notes = b.input({ PATH: b.path("o1", "o2") });
     expect(notes[0]).toMatch(/^opencode: установок несколько — используется .*o1.* \(1\.x\) \(первая в PATH\), ещё: .*o2.* \(2\.x\)/);
-    expect(notes[1]).toMatch(/^opencode .*o1.* — версия 1\.x, а miksy пишет настройки в формате opencode 2\.x: обновите opencode$/);
+    expect(notes[1]).toMatch(/^opencode .*o1.* — версия 1\.x: обновите opencode\. Пока здесь 1\.x, MCP-серверы miksy пишет в прежней форме opencode \(mcp\.<имя>\), после обновления sync перепишет их в новую \(mcp\.servers\.<имя>\)$/);
     expect(b.input({ PATH: b.path("o2") })).toEqual([]);
   });
 });

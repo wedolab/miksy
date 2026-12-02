@@ -179,7 +179,7 @@ describe("12m: opencode и XDG_CONFIG_HOME", () => {
     mkdirSync(alt);
     expectCode(f.run(["sync", "--global"], { env: persistent({ XDG_CONFIG_HOME: alt }) }), 0);
     expect(readFileSync(`${alt}/opencode/AGENTS.md`, "utf8")).toContain("# global");
-    expect(json(`${alt}/opencode/opencode.json`).mcp.g1).toBeDefined();
+    expect(json(`${alt}/opencode/opencode.json`).mcp.servers.g1).toBeDefined();
     expect(existsSync(`${f.home}/.config`)).toBe(false);
   }, 90000);
 });

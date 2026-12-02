@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { CurrentState } from "../../src/adapter";
 import { readJsoncText } from "../../src/jsonc";
+import { mcpEntries, serverOn } from "./forms";
 
 // JSONC-толерантное чтение (комментарии, концевые запятые, BOM) — общий разбор src/jsonc.ts (круг 11y); не разобрать — {}
 export function readJsonc(path: string): Record<string, any> {
@@ -33,11 +34,12 @@ function instructionRefs(configs: { path: string; cfg: Record<string, any> }[], 
   return out;
 }
 
+// Обе формы (круг 12y: mcp.servers.<имя> и прежняя mcp.<имя>; одно имя в обеих — новая); выключенные — нет
 function serversOf(configs: { path: string; cfg: Record<string, any> }[]): CurrentState["mcp"] {
   const mcp: CurrentState["mcp"] = {};
   for (const { path, cfg } of configs)
-    for (const [name, def] of Object.entries<Record<string, unknown>>(cfg.mcp ?? {}))
-      if ((def as Record<string, unknown>)?.enabled !== false) mcp[name] = { source: path, def };
+    for (const [name, { def, legacy }] of Object.entries(mcpEntries(cfg.mcp)))
+      if (serverOn(def, legacy)) mcp[name] = { source: path, def };
   return mcp;
 }
 

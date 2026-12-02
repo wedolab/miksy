@@ -251,7 +251,7 @@ describe("12x: сервер команды без Bun рядом", () => {
 describe("12x: HTTP команды с токеном — родной формой агента", () => {
   const URL = "http://127.0.0.1:9/mcp";
   const codex = (app: string) => parseToml(readFileSync(`${app}/.codex/config.toml`, "utf8")).mcp_servers ?? {};
-  const opencode = (app: string) => readJsoncText(readFileSync(`${app}/opencode.json`, "utf8")).mcp ?? {};
+  const opencode = (app: string) => readJsoncText(readFileSync(`${app}/opencode.json`, "utf8")).mcp?.servers ?? {};
 
   test("Codex: env_http_headers и http_headers; Token ${X} — мост у Codex, {env:X} у opencode; ${X:-d} в заголовке — мост у обоих", () => {
     const w = teamWorld({

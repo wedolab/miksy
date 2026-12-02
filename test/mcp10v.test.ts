@@ -41,7 +41,7 @@ describe("HTTP с секретом в заголовке — мост через
     expect(projectFiles(`${b.ws}/Org/p1`)).toEqual(fa);
     expect(fa[".codex/config.toml"]).toContain('["mcp_servers"."web"]\n"command" = "miksy"\n"args" = ["mcp", "codex", "Org/p1", "web", "--bridge"]\n"env_vars" = ["MIKSY_CONFIG"]\n');
     expect(fa[".codex/config.toml"]).not.toContain("http_headers_helper");
-    expect(JSON.parse(fa["opencode.json"]).mcp.web).toEqual({ type: "local", command: ["miksy", "mcp", "opencode", "Org/p1", "web", "--bridge"] });
+    expect(JSON.parse(fa["opencode.json"]).mcp.servers.web).toEqual({ type: "local", command: ["miksy", "mcp", "opencode", "Org/p1", "web", "--bridge"] });
     expect(JSON.parse(fa[".agents/plugins/miksy/mcp_config.json"]).mcpServers.web).toEqual({ command: "miksy", args: ["mcp", "antigravity", "Org/p1", "web", "--bridge"] });
     for (const text of Object.values(fa)) expect(text).not.toMatch(/\{file:|local[\\/]+run|artificial/);
   }, 60000);

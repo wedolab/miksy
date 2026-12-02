@@ -71,15 +71,16 @@ describe("п.1, 3, 4, 5, 7, 9: значения секретов не попад
     expect(claude.mcpServers.plain).toEqual({ type: "stdio", command: "echo", args: ["hi"] });
     // Codex: http_headers_helper
     expect(readFileSync(`${f.home}/.codex/config.toml`, "utf8")).toContain("http_headers_helper");
-    // opencode: форма mcp.<имя>, в проекте — переносимый запуск обёртки (круг 10u) и моста для HTTP (круг 10v);
+    // opencode: форма mcp.servers.<имя> (круг 12y), в проекте — переносимый запуск обёртки (круг 10u) и моста для HTTP (круг 10v);
     // в глобальном конфиге HTTP — {file:} файла секрета
     const oc = JSON.parse(readFileSync(`${f.ws}/Org/p1/opencode.json`, "utf8"));
-    expect(oc.mcp["stdio-secret"].command).toEqual(["miksy", "mcp", "opencode", "Org/p1", "stdio-secret"]);
-    expect(oc.mcp["http-secret"]).toEqual({ type: "local", command: ["miksy", "mcp", "opencode", "Org/p1", "http-secret", "--bridge"] });
-    expect(JSON.parse(readFileSync(`${f.home}/.config/opencode/opencode.json`, "utf8")).mcp["http-secret"].headers.Authorization).toMatch(/^Bearer \{file:.*local\/secrets\/HTTP_TOKEN\}$/);
+    expect(oc.mcp.servers["stdio-secret"].command).toEqual(["miksy", "mcp", "opencode", "Org/p1", "stdio-secret"]);
+    expect(oc.mcp.servers["http-secret"]).toEqual({ type: "local", command: ["miksy", "mcp", "opencode", "Org/p1", "http-secret", "--bridge"] });
+    expect(JSON.parse(readFileSync(`${f.home}/.config/opencode/opencode.json`, "utf8")).mcp.servers["http-secret"].headers.Authorization).toMatch(/^Bearer \{file:.*local\/secrets\/HTTP_TOKEN\}$/);
     // Codex в проекте: HTTP с секретом — мост через miksy (helper остался в домашнем конфиге)
     expect(readFileSync(`${f.ws}/Org/p1/.codex/config.toml`, "utf8")).toContain('"args" = ["mcp", "codex", "Org/p1", "http-secret", "--bridge"]');
-    expect(oc.mcp.servers).toBeUndefined();
+    // Только новая форма (круг 12y): серверов в прежней (mcp.<имя>) нет
+    expect(Object.keys(oc.mcp)).toEqual(["servers"]);
     // Antigravity: HTTP с секретом — мост (stdio), в плагине проекта и в обоих глобальных конфигах
     const plugin = JSON.parse(readFileSync(`${f.ws}/Org/p1/.agents/plugins/miksy/mcp_config.json`, "utf8"));
     expect(plugin.mcpServers["http-secret"]).toMatchObject({ command: "miksy", args: ["mcp", "antigravity", "Org/p1", "http-secret", "--bridge"] });
@@ -235,8 +236,8 @@ describe("п.8: отсутствующий секрет — keep обёртки"
     expectCode(f.run(["sync", "--global"]), 0);
     expectCode(f.run(["sync", `${f.ws}/Org/p1`]), 0);
     // Файл создал miksy: снят последний сервер — файла нет (круг 11v)
-    const home = () => existsSync(`${f.home}/.config/opencode/opencode.json`) ? JSON.parse(readFileSync(`${f.home}/.config/opencode/opencode.json`, "utf8")).mcp ?? {} : {};
-    const project = () => JSON.parse(readFileSync(`${f.ws}/Org/p1/opencode.json`, "utf8")).mcp ?? {};
+    const home = () => existsSync(`${f.home}/.config/opencode/opencode.json`) ? JSON.parse(readFileSync(`${f.home}/.config/opencode/opencode.json`, "utf8")).mcp?.servers ?? {} : {};
+    const project = () => JSON.parse(readFileSync(`${f.ws}/Org/p1/opencode.json`, "utf8")).mcp?.servers ?? {};
     expect(home().h.headers.Authorization).toMatch(/\{file:/);
     expect(project().h2.command).toEqual(["miksy", "mcp", "opencode", "Org/p1", "h2", "--bridge"]);
     // Секрет пропал и файла нет — глобальный сервер с {file:} оставлять нельзя

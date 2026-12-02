@@ -36,3 +36,15 @@ export function opencodeMajor(exe: string): number | null {
   return brew ? Number(brew[1]) : installerMajor(exe);
 }
 
+
+// opencode этой машины (первый в PATH) — 1.x (круг 12y: MCP-серверы тогда пишутся в прежней форме mcp.<имя>; 1.18.19
+// на Windows с новой формой не запускается). Нет opencode или версия неизвестна — нет
+const majors = new Map<string, number | null>();
+export function opencodeV1(): boolean {
+  // Песочница тестов: настоящий opencode не смотрится, версия — из MIKSY_TEST_OPENCODE_MAJOR (нет — неизвестна)
+  if (process.env.MIKSY_TEST_SANDBOX) return process.env.MIKSY_TEST_OPENCODE_MAJOR === "1";
+  const exe = Bun.which("opencode");
+  if (!exe) return false;
+  if (!majors.has(exe)) majors.set(exe, opencodeMajor(exe));
+  return majors.get(exe) === 1;
+}

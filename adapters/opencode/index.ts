@@ -7,7 +7,9 @@ import type { McpServer } from "../../src/types";
 import { serverSecrets } from "../../src/vars";
 import { configsOf, currentGlobal, currentProject } from "./current";
 import { miksyOpencodeJson } from "./mark";
-import { opencodeMajor } from "./version";
+import { opencodeMajor, opencodeV1 } from "./version";
+import { isServer, MCP_V1, MCP_V2, mcpEntries, sameMeaning, toV2 } from "./forms";
+import { readJsoncText } from "../../src/jsonc";
 import { entryDef, readOpencodeConfig, teamHeaders, teamUrl } from "./teammcp";
 import { teamCollection } from "../../src/git";
 import { miksyExcludeLines } from "../../src/apply";
@@ -47,7 +49,7 @@ export const opencode: Adapter = {
   detect: { commands: ["opencode"], dirs: [".config/opencode"] },
   program: { name: "opencode", commands: ["opencode"] },
   programMajor: opencodeMajor,
-  programNote: (exe, shown) => (opencodeMajor(exe) === 1 ? `opencode ${shown} — версия 1.x, а miksy пишет настройки в формате opencode 2.x: обновите opencode` : null),
+  programNote: (exe, shown) => (opencodeMajor(exe) === 1 ? `opencode ${shown} — версия 1.x: обновите opencode. Пока здесь 1.x, MCP-серверы miksy пишет в прежней форме opencode (mcp.<имя>), после обновления sync перепишет их в новую (mcp.servers.<имя>)` : null),
   // XDG_CONFIG_HOME (проверено вживую 2.1.4, круг 12m): настройки — из <папка>/opencode (opencode.json, AGENTS.md,
   // skills), ~/.config/opencode не читается. Данные и журнал — по XDG_DATA_HOME, от неё не зависят
   configDir: { env: "XDG_CONFIG_HOME", parts: { ".config/opencode": "opencode" } },
@@ -78,6 +80,7 @@ export const opencode: Adapter = {
   entryDef,
   teamUrl,
   teamHeaders,
+  sameOwn: sameMeaning,
   // Проверено вживую (2.0.32, фаза 2в): opencode.json и каталоги skills всех родительских каталогов
   // сливаются и в git-проекте (одноимённое — ближний); относительный instructions (.opencode/miksy.md)
   // читается только из каталога сессии — правила наследованием не приходят, нужна полная цепочка
@@ -151,7 +154,35 @@ export const opencode: Adapter = {
       noKeep.push(s.name);
       warnings.push(`mcp ${s.name}: нет файла секрета ${lost.join(", ")} — сервер убран из конфига opencode (с {file:} на отсутствующий файл opencode не запустился бы целиком)`);
     }
-    const done = (r: { files: RenderedFile[]; warnings: string[] }) => ({ ...r, ...(noKeep.length && { noKeep }) });
+    // Справка doctor (круг 12y): записи пользователя в прежней форме в файле, куда miksy пишет серверы, — одна строка на файл
+    const info: string[] = [];
+    const done = (r: { files: RenderedFile[]; warnings: string[] }) => ({ ...r, ...(noKeep.length && { noKeep }), ...(info.length && { info }) });
+
+    // Форма серверов (круг 12y): opencode 2 — mcp.servers.<имя> (disabled, timeout-объект, oauth в snake_case), прежняя —
+    // mcp.<имя>. По версии opencode этой машины: 1.x — прежняя (1.18.19 на Windows с новой не запускается), 2.x и
+    // неизвестная — новая; свои прежние записи ядро переносит (legacy). В файле уже есть сервер с именем servers в прежней
+    // форме — его место занято: этот файл — в прежней форме, со справкой
+    const v1 = opencodeV1();
+    const formOf = (abs: string): "v1" | "v2" => {
+      if (v1) return "v1";
+      try {
+        if (isServer(readJsoncText(readFileSync(abs, "utf8"))?.mcp?.servers)) {
+          warnings.push(`mcp opencode: в ${abs} есть сервер с именем servers в прежней форме — он занимает место новой формы (mcp.servers), поэтому серверы miksy записаны в этот файл в прежней форме (mcp.<имя>). Переименуйте этот сервер, и sync перепишет их в новую`);
+          return "v1";
+        }
+      } catch { /* нет файла или не разбирается — новая форма; не разбирается — конфликт ядра */ }
+      return "v2";
+    };
+    const shaped = (form: "v1" | "v2") => (form === "v1" ? servers : Object.fromEntries(Object.entries(servers).map(([n, e]) => [n, toV2(e)])));
+    const mergeFile = (base: "home" | "project", path: string, abs: string): RenderedFile => {
+      const form = formOf(abs);
+      if (form === "v2") {
+        let old: string[] = [];
+        try { old = Object.entries(mcpEntries(readJsoncText(readFileSync(abs, "utf8"))?.mcp)).filter(([n, e]) => e.legacy && isServer(e.def) && !(n in servers)).map(([n]) => n); } catch { /* нет файла */ }
+        if (old.length) info.push(`${abs}: ваши записи в прежней форме opencode (mcp.<имя>): ${old.join(", ")} — opencode 2 их читает; новая форма — mcp.servers.<имя>`);
+      }
+      return { base, path, mode: "merge", format: "json", key: form === "v1" ? MCP_V1 : MCP_V2, data: shaped(form), ...(form === "v2" && { legacy: MCP_V1 }) };
+    };
 
     if (isGlobal) {
       if (!hasMcp) return done({ files, warnings });
@@ -161,7 +192,7 @@ export const opencode: Adapter = {
         warnings.push(`mcp opencode: несколько конфигов (${existing.join(", ")}) — miksy сливает в ${existing[0]}; ${existing[1]} тоже загрузится — позже, и его серверы с теми же именами перекроют серверы miksy`);
       const path = existing[0] ?? candidates[0];
       // Комментарии и концевые запятые (JSONC) — не помеха: ядро правит файл на месте (круг 11y)
-      files.push({ base: "home", path, mode: "merge", format: "json", key: ["mcp"], data: servers });
+      files.push(mergeFile("home", path, homePath(machine, "opencode", path)));
       files.push(...(ctx?.launch?.files() ?? []));
       return done({ files, warnings });
     }
@@ -182,7 +213,7 @@ export const opencode: Adapter = {
       try {
         const text = readFileSync(rootJson, "utf8");
         if (!miksyOpencodeJson(text) || teamCollection(anchor, "opencode.json")) return false;
-        return Object.keys((JSON.parse(text) as { mcp?: object }).mcp ?? {}).every((n) => n in servers)
+        return Object.keys(mcpEntries((JSON.parse(text) as { mcp?: object }).mcp)).every((n) => n in servers)
           || miksyExcludeLines(anchor, "opencode").includes("/opencode.json");
       } catch { return false; }
     };
@@ -209,8 +240,9 @@ export const opencode: Adapter = {
         warnings.push(`mcp opencode: ${sideConfigs.join(", ")} тоже загрузится; при совпадении имён серверов перекроет наш opencode.json`);
       const own: Record<string, unknown> = { $schema: "https://opencode.ai/config.json" };
       if (cfg.instructions.length) own.instructions = [".opencode/miksy.md"];
-      if (hasMcp) own.mcp = servers;
-      files.push({ base: "project", path: "opencode.json", mode: "own", mcp: { format: "json", key: "mcp" }, content: JSON.stringify(own, null, 2) + "\n" });
+      // Свой файл целиком — без чужих записей: форма по версии (сервера с именем servers в нём быть не может)
+      if (hasMcp) own.mcp = v1 ? servers : { servers: shaped("v2") };
+      files.push({ base: "project", path: "opencode.json", mode: "own", mcp: v1 ? { format: "json", key: "mcp" } : { format: "json", key: MCP_V2, legacy: MCP_V1 }, content: JSON.stringify(own, null, 2) + "\n" });
       if (hasMcp) files.push(...(ctx?.launch?.files() ?? []));
     } else if (hasMcp) {
       // Чужой корневой конфиг: только mcp, поимённо внутри ключа mcp
@@ -221,9 +253,9 @@ export const opencode: Adapter = {
         warnings.push(`mcp opencode: ${sideConfigs.join(", ")} тоже загрузится`);
       const path = existing[0]!;
       // JSONC — правка на месте (круг 11y)
-      files.push({ base: "project", path, mode: "merge", format: "json", key: ["mcp"], data: servers });
+      files.push(mergeFile("project", path, join(anchor, path)));
       files.push(...(ctx?.launch?.files() ?? []));
-      warnings.push(`mcp opencode: ${path} — файл командной формы; miksy владеет только именами серверов внутри mcp (отслеживаемый git — конфликт) и не скрывает чужой файл через .git/info/exclude`);
+      warnings.push(`mcp opencode: ${path} — файл командной формы; miksy владеет только именами своих серверов в нём (отслеживаемый git — конфликт) и не скрывает чужой файл через .git/info/exclude`);
     }
 
     return done({ files, warnings });

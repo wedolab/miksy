@@ -15,8 +15,8 @@ describe("п. 1 — сервер, добавленный пользовател�
     put(`${f.config}/layers/tree/mcp/s1.yaml`, "name: s1\ncommand: echo\nargs: [s1]\n");
     expectCode(f.run(["sync", p]), 0);
     const doc = JSON.parse(read(`${p}/opencode.json`));
-    expect(doc.mcp?.s1).toBeDefined();
-    doc.mcp.mine = { type: "local", command: ["mine-server"] };
+    expect(doc.mcp?.servers?.s1).toBeDefined();
+    doc.mcp.servers.mine = { type: "local", command: ["mine-server"] };
     put(`${p}/opencode.json`, JSON.stringify(doc, null, 2) + "\n");
     const d = f.run(["doctor"]);
     const a = f.run(["adopt", p, "mine", "--to", "Org", "--dry-run"]);

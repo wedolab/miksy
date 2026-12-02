@@ -31,7 +31,7 @@ import { definitionHash, differingFields, mcpTables, ownedTomlParts, parseToml, 
 export type Action = { sensitive?: boolean; original?: boolean; restoreBlock?: boolean; beforeHash?: string; known?: boolean } & (
   | TrustAction
   | ApproveAction
-  | { kind: "write"; abs: string; content: string; why: "новый" | "обновление"; executable?: boolean; roots?: string[]; toml?: boolean }
+  | { kind: "write"; abs: string; content: string; why: "новый" | "обновление" | "форма другой машины"; executable?: boolean; roots?: string[]; toml?: boolean }
   | { kind: "adopt"; abs: string; content: string; executable?: boolean }
   // Только права (секретный файл открыт группе, скрипту не хватает +x): chmod без перезаписи и бэкапа
   | { kind: "chmod"; abs: string; mode: number; roots?: string[] }
@@ -67,6 +67,8 @@ const UNKNOWN_WHY = "учёт: при миграции для файла наш�
 // JSON или JSONC (комментарии, концевые запятые, BOM — круг 11y); пустой файл — {}
 const readJson = (p: string) => (existsSync(p) ? readJsoncText(readFileSync(p, "utf8")) : {});
 const get = (o: any, key: string[]) => key.reduce((x, k) => (x == null ? undefined : x[k]), o);
+// Где серверы в своём файле с MCP (RenderedFile.mcp.key): ключ верхнего уровня или путь (круг 12y)
+const mcpKey = (k: string | string[]) => (Array.isArray(k) ? k : [k]);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 // Значения ключей слияния — по смыслу (порядок полей, вид JSONC не важны): definitionHash (круг 12k)
 const sameValue = (a: unknown, b: unknown) => a !== undefined && b !== undefined && definitionHash(a) === definitionHash(b);
@@ -168,7 +170,7 @@ function mcpDiff(f: RenderedFile, path: string, content: string): string {
   const names = (text: string): string[] | null => {
     try {
       const doc = f.mcp!.format === "json" ? JSON.parse(text) : parseToml(text);
-      const v = doc?.[f.mcp!.key];
+      const v = get(doc, mcpKey(f.mcp!.key));
       return v && typeof v === "object" ? Object.keys(v) : [];
     } catch { return null; }
   };
@@ -574,9 +576,12 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       }
       try {
         const parse = f.mcp.format === "json" ? JSON.parse : parseToml;
-        const old = parse(readFileSync(path, "utf8"))[f.mcp.key] ?? {};
+        const key = mcpKey(f.mcp.key);
+        const oldDoc = parse(readFileSync(path, "utf8"));
+        // Записанный раньше в прежней форме (круг 12y: opencode mcp.<имя>) — оттуда же
+        const old = { ...(f.mcp.legacy ? get(oldDoc, f.mcp.legacy) ?? {} : {}), ...(get(oldDoc, key) ?? {}) };
         const doc = parse(content);
-        const fresh = doc[f.mcp.key] ?? {};
+        const fresh = get(doc, key) ?? {};
         const servers: Record<string, unknown> = {};
         // Сохраняем порядок старого документа: отсутствие секрета не создаёт лишнюю запись.
         for (const n of Object.keys(old)) {
@@ -585,8 +590,8 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
         }
         Object.assign(servers, fresh);
         if (retained) {
-          if (f.mcp.format === "json") { doc[f.mcp.key] = servers; content = JSON.stringify(doc, null, 2) + "\n"; }
-          else content = content.split(/(?=^\[)/m)[0] + mcpTables(f.mcp.key, servers);
+          if (f.mcp.format === "json") { setAt(doc, key, servers); content = JSON.stringify(doc, null, 2) + "\n"; }
+          else content = content.split(/(?=^\[)/m)[0] + mcpTables(key[0], servers);
         }
       } catch {
         actions.push({ kind: "conflict", abs: path, why: "MCP keep: предыдущий конфиг не разбирается — не меняю" });
@@ -611,6 +616,9 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       if (recorded !== onDisk) actions.push({ kind: "adopt", abs: path, content, ...x });
       else if (mode !== null) actions.push({ kind: "chmod", abs: path, mode, roots });
     }
+    // Отличается только представлением (адаптер: sameOwn; круг 12y — форма серверов opencode другой машины в общей папке)
+    else if (exists && ((recorded && onDisk !== recorded) || (!recorded && known)) && !force && f.mode === "own" && f.mcp && ADAPTERS[owner]?.sameOwn?.(readFileSync(path, "utf8"), content))
+      actions.push({ kind: "write", abs: path, content, why: "форма другой машины", ...x });
     else if (recorded === UNKNOWN_HASH && !force) actions.push({ kind: "conflict", abs: path, why: UNKNOWN_WHY });
     else if (!recorded && !force) actions.push({ kind: "conflict", abs: path, ...(known && { known: true }), why: known
       ? rewrittenBy(f, path, content) ?? `файл miksy, которого нет в учёте, отличается от того, что miksy записал бы сейчас${olderMiksy(f, path)} (--force перезапишет, бэкап будет)`
@@ -718,7 +726,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   // Слияние ключей: владеем отдельными именами внутри объекта (например, MCP-серверами)
   // Отпечатки — заново на каждый план (applyPlanned пересчитывает план с тем же result)
   delete result.mergeValues;
-  const merges = new Map<string, { abs: string; key: string[]; data: Record<string, unknown>; optional: boolean; roots: string[]; secret: string[] }>();
+  const merges = new Map<string, { abs: string; key: string[]; data: Record<string, unknown>; optional: boolean; roots: string[]; secret: string[]; legacy?: string[] }>();
   for (const f of result.files) {
     if (f.mode !== "merge" || f.format !== "json") continue;
     const path = abs(f.base, f.path);
@@ -727,7 +735,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       actions.push({ kind: "conflict", abs: path, why: "путь адаптера выходит за пределы цели — не сливаю" });
       continue;
     }
-    merges.set(pathKey(path) + "\0" + JSON.stringify(f.key), { abs: path, key: f.key, data: f.data as Record<string, unknown>, optional: !!f.optional, roots, secret: f.secretKeys ?? [] });
+    merges.set(pathKey(path) + "\0" + JSON.stringify(f.key), { abs: path, key: f.key, data: f.data as Record<string, unknown>, optional: !!f.optional, roots, secret: f.secretKeys ?? [], ...(f.legacy && { legacy: f.legacy }) });
   }
   for (const [file, keys] of Object.entries(prev.merges))
     for (const k of Object.keys(keys))
@@ -742,7 +750,16 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   const hashes = new Map<string, string>(); // хеш файла на момент плана — apply сверяет перед записью
   const refused = new Set<string>();
   const chmodded = new Set<string>();
-  for (const { abs: path, key, data, optional, roots, secret } of merges.values()) {
+  // Прежнее место имён (RenderedFile.legacy; круг 12y): что убрать оттуда (перенесено в новое место) и чем там больше не
+  // владеть (запись осталась пользователя) — по файлу и ключу прежнего места. Прежнее место обрабатывается после нового:
+  // его слияние есть в учёте (добавлено после файлов плана) или добавляется здесь же (Map обходит и добавленное)
+  const legacyMove = new Map<string, Set<string>>(), legacyRelease = new Map<string, Set<string>>();
+  const markName = (m: Map<string, Set<string>>, k: string, n: string) => (m.get(k) ?? m.set(k, new Set()).get(k)!).add(n);
+  // Имя, под которым в этом же файле лежит ключ другого слияния (сервер «servers» прежней формы opencode и mcp.servers
+  // новой): его не удалять — снёс бы весь новый блок
+  const nests = (path: string, key: string[], n: string) => [...merges.values()].some((m) => pathKey(m.abs) === pathKey(path) && m.key.length > key.length
+    && key.every((k, i) => m.key[i] === k) && m.key[key.length] === n && Object.keys(m.data).length > 0);
+  for (const { abs: path, key, data, optional, roots, secret, legacy } of merges.values()) {
     if (refused.has(path)) continue;
     const outside = escapes(path, ...roots);
     if (outside) {
@@ -779,7 +796,10 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       continue;
     }
     const current: Record<string, unknown> = get(docs.get(path), key) ?? {};
-    const owned = prev.merges[pathKey(path)]?.[JSON.stringify(key)] ?? [];
+    // Прежнее место (круг 12y): перенесённые отсюда — убрать; оставшиеся пользователю и вложенные ключи — больше не свои
+    const here = pathKey(path) + String.fromCharCode(0) + JSON.stringify(key);
+    const moving = legacyMove.get(here) ?? new Set<string>(), releasing = legacyRelease.get(here) ?? new Set<string>();
+    const owned = (prev.merges[pathKey(path)]?.[JSON.stringify(key)] ?? []).filter((n) => !moving.has(n) && !releasing.has(n) && !nests(path, key, n));
     const set: Record<string, unknown> = {};
     const adopt: string[] = [];
     const own: string[] = [];
@@ -800,6 +820,29 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
         if (owned.includes(name) && name in current) { own.push(name); keepOld(name); }
         actions.push({ kind: "conflict", abs: `${where}.${name}`, why: "сервер с секретом не сливаю в чужой файл проекта: он виден git (exclude скрывает только файлы miksy), git add отправил бы в репо команды ссылки на обёртки и файлы секретов этой машины (у остальных ${ADAPTERS[owner]?.title ?? owner} не запустится). Удалите или переименуйте этот файл — miksy создаст свой, скрытый exclude; либо уберите секрет из определения сервера" });
         continue;
+      }
+      // То же имя в прежнем месте файла, а в новом его нет (круг 12y: opencode mcp.<имя> → mcp.servers.<имя>). Своя прежняя без
+      // правки — переносится; своя изменённая после sync или запись пользователя — по правилам 12t: та же по смыслу (или
+      // --take, --force) — переносится формой miksy, другая — остаётся его, своя не пишется (новая форма молча перекрыла бы
+      // её), справка с командой замены
+      if (legacy && !(name in current)) {
+        const lk = pathKey(path) + String.fromCharCode(0) + JSON.stringify(legacy);
+        const lcur = get(docs.get(path), legacy);
+        const old = lcur && typeof lcur === "object" && !nests(path, legacy, name) ? (lcur as Record<string, unknown>)[name] : undefined;
+        if (old !== undefined) {
+          const mine = (prev.merges[pathKey(path)]?.[JSON.stringify(legacy)] ?? []).includes(name);
+          const was = prev.mergeValues?.[pathKey(path)]?.[JSON.stringify(legacy)]?.[name];
+          const clean = mine && !(was && definitionHash(old) !== was);
+          const alike = clean || sameValue(old, value) || adoptable(owner, old, value);
+          if (!alike && !force && !take.has(name)) {
+            if (mine) markName(legacyRelease, lk, name);
+            userNote({ kind: "differs", file: path, name, agent: owner, ...(origins[name] && { origin: origins[name] }), same: runsSame(old, name), cmd: userCmd(target, owner, "take", name), where: `${path} ${JSON.stringify(legacy)}.${name}`, fields: differingFields(old, value), ...(sameEntry(owner, old, value) && { extra: lostKeys(old, value) }) });
+            continue;
+          }
+          if (!alike && take.has(name)) (result.taken ??= []).push(name);
+          markName(legacyMove, lk, name);
+          if (!merges.has(lk)) merges.set(lk, { abs: path, key: legacy, data: {}, optional: true, roots, secret: [] });
+        }
       }
       if (name in current && !owned.includes(name)) {
         // Запись пользователя с тем же именем (круг 12t): та же по смыслу — под учёт (в другой форме — переписывается
@@ -835,11 +878,22 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
     for (const n of owned) if (!(n in data) && keep.has(n) && n in current) { own.push(n); if (recorded[n]) keepOld(n); else remember(n, current[n]); }
     // Запись пользователя под другим именем повторяет сервер miksy (круг 12t): убрать — только после «да» (--drop)
     const dropped: string[] = [];
-    if (!result.clean) for (const [y, v] of Object.entries(current)) {
+    // И в прежнем месте (круг 12y): записи пользователя там (свои прежние уходят переносом), кроме ключей новой формы
+    const lk = legacy ? pathKey(path) + String.fromCharCode(0) + JSON.stringify(legacy) : "";
+    const lcur = legacy ? get(docs.get(path), legacy) : undefined;
+    const lmine = legacy ? prev.merges[pathKey(path)]?.[JSON.stringify(legacy)] ?? [] : [];
+    const pool: [string, unknown, boolean][] = [...Object.entries(current).map(([y, v]): [string, unknown, boolean] => [y, v, false]),
+      ...(lcur && typeof lcur === "object" ? Object.entries(lcur as Record<string, unknown>).filter(([y]) => !(y in current) && !lmine.includes(y) && !nests(path, legacy!, y)).map(([y, v]): [string, unknown, boolean] => [y, v, true]) : [])];
+    if (!result.clean) for (const [y, v, old] of pool) {
       if (y in data || owned.includes(y)) continue;
       const x = dupeOf(owner, v, result.runDefs ?? {}, data);
       if (!x) continue;
-      if (drop.has(y)) { dropped.push(y); (result.taken ??= []).push(y); }
+      if (drop.has(y)) {
+        (result.taken ??= []).push(y);
+        if (!old) { dropped.push(y); continue; }
+        markName(legacyMove, lk, y);
+        if (!merges.has(lk)) merges.set(lk, { abs: path, key: legacy!, data: {}, optional: true, roots, secret: [] });
+      }
       else userNote({ kind: "dupe", file: path, name: y, agent: owner, of: x, ...(origins[x] && { origin: origins[x] }), cmd: userCmd(target, owner, "drop", y) });
     }
     // Больше не нужен (clean, убран из слоёв): изменённый вручную — не удалять без --force (как файл)
@@ -850,7 +904,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       actions.push({ kind: "conflict", abs: `${where}.${n}`, why: `сервер ${n} больше не нужен, но изменён ${by} после последнего sync — не удаляю: уберите его сами или sync/clean с --force (бэкап файла будет)` });
       return false;
     });
-    remove.push(...dropped);
+    remove.push(...dropped, ...[...moving].filter((n) => n in current));
     if (Object.keys(next).length) ((result.mergeValues ??= {})[pathKey(path)] ??= {})[JSON.stringify(key)] = next;
     if (Object.keys(set).length || remove.length || adopt.length || !same([...owned].sort(), [...own].sort()))
       actions.push({ kind: "merge", abs: path, key, set, remove, adopt, own, roots, beforeHash: hashes.get(path)! });

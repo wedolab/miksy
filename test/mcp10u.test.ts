@@ -69,7 +69,7 @@ describe("файл проекта без путей машины", () => {
       '["mcp_servers"."sec"]', '"command" = "miksy"', '"args" = ["mcp", "codex", "Org/p1", "sec"]', '"env_vars" = ["MIKSY_CONFIG"]', "",
       '["mcp_servers"."ws"]', '"command" = "miksy"', '"args" = ["mcp", "codex", "Org/p1", "ws"]', '"env_vars" = ["MIKSY_CONFIG"]', "",
     ].join(NL));
-    const oc = JSON.parse(fa["opencode.json"]).mcp;
+    const oc = JSON.parse(fa["opencode.json"]).mcp.servers;
     expect(oc).toEqual({
       echo: { type: "local", command: ["miksy", "mcp", "opencode", "Org/p1", "echo"] },
       plain: { type: "local", command: ["npx", "-y", "pkg"] },

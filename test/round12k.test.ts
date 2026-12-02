@@ -116,7 +116,7 @@ describe("12k: opencode (JSONC), Antigravity, Codex (TOML)", () => {
     const text = readFileSync(file, "utf8");
     expect(text).toContain("// мой конфиг");
     // Другие отступы и порядок полей — не правка
-    const entry = text.match(/"g1": \{[\s\S]*?\n {4}\}/)![0];
+    const entry = text.match(/"g1": \{[\s\S]*?\n {6}\}/)![0];
     const g1 = JSON.parse(`{${entry}}`).g1;
     const reordered = `"g1": {"environment": ${JSON.stringify(g1.environment)}, "command": ${JSON.stringify(g1.command)}, "type": "local"}`;
     writeFileSync(file, text.replace(entry, reordered));
@@ -135,7 +135,7 @@ describe("12k: opencode (JSONC), Antigravity, Codex (TOML)", () => {
     const app = `${f.ws}/Org/p1`;
     put(`${app}/opencode.json`, "{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
     expectCode(f.run(["sync", app]), 0);
-    edit(`${app}/opencode.json`, (d) => { d.mcp.t1.command = ["mine"]; });
+    edit(`${app}/opencode.json`, (d) => { d.mcp.servers.t1.command = ["mine"]; });
     const r = f.run(["sync", app]);
     expectCode(r, 3);
     expect(conflicts(r.out), said(r)).toContain("сервер t1 изменён вручную или другой машиной (общая папка) после последнего sync");

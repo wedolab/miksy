@@ -196,7 +196,8 @@ describe("12t: JSON — Claude (local scope), opencode (проект), Antigravi
     expect(r2.out).toContain("у него есть поля, которых нет у сервера слоя workspace: timeout");
     // tool — тот же, без лишних полей (другой порядок ключей) — под учёт, без справки
     expect(r2.out).not.toContain("свой tool");
-    expect(doc.mcp.tool).toEqual({ type: "local", command: ["tool-x", "run", "fast"] });
+    // (круг 12y: та же по смыслу запись прежней формы переносится в новую — mcp.servers)
+    expect({ old: doc.mcp.tool, now: doc.mcp.servers.tool }).toEqual({ old: undefined, now: { type: "local", command: ["tool-x", "run", "fast"] } });
   });
 
   test("opencode: свой opencode.json проекта — серверы дописаны, свои остаются, повтор — справка", () => {
@@ -207,7 +208,7 @@ describe("12t: JSON — Claude (local scope), opencode (проект), Antigravi
     const doc = readJsoncText(readFileSync(file, "utf8"));
     expect(readFileSync(file, "utf8")).toContain("// мой конфиг");
     expect(doc.mcp.other).toEqual({ type: "local", command: ["theirs-cmd"] });
-    expect(doc.mcp.web).toBeDefined();
+    expect(doc.mcp.servers.web).toBeDefined();
     expect(r.out).toContain("opencode: у вас свой other в");
     expect(r.out).toContain("opencode: ваша запись toolcopy в");
     const r2 = w.sync();
