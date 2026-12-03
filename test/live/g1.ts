@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { lingering, record, results, run as runIn, type Box } from "./r1";
+import { rpcBody } from "../rpc";
 
 const win = process.platform === "win32";
 const HERE = resolve(import.meta.dir);
@@ -96,7 +97,7 @@ function stubs() {
   let inits = 0;
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
     const path = new URL(req.url).pathname;
-    const body = req.method === "POST" ? await req.json().catch(() => null) : null;
+    const body = req.method === "POST" ? await rpcBody(req) : null;
     const sid = req.headers.get("mcp-session-id");
     seen.push({ path, method: body?.method, auth: req.headers.get("authorization") === `Bearer ${TOK}`, session: sid, http: req.method, version: req.headers.get("mcp-protocol-version") });
     if (req.headers.get("authorization") !== `Bearer ${TOK}`) return new Response("no", { status: 401 });
@@ -138,7 +139,7 @@ async function talk(box: Box, command: string, msgs: unknown[], open = 1500) {
 async function bridge() {
   const s = stubs();
   const box = sandbox("bridge", ["gemini"]);
-  box.port = s.proxy.port;
+  box.port = s.proxy.port!; // TCP-сервер: порт есть
   try {
     const url = (path: string) => `http://localhost:${s.server.port}${path}`;
     for (const [name, path] of [["b_ok", "/ok"], ["b_redirect", "/redirect"], ["b_open", "/open"], ["b_expire", "/expire"], ["b_accepted", "/accepted"], ["b_broken", "/broken"]])
@@ -197,7 +198,7 @@ async function helper() {
   const seen: { path: string; auth: boolean; cp: boolean; method?: string }[] = [];
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
     const path = new URL(req.url).pathname;
-    const body = req.method === "POST" ? await req.json().catch(() => null) : null;
+    const body = req.method === "POST" ? await rpcBody(req) : null;
     seen.push({ path, auth: req.headers.get("authorization") === `Bearer ${TOK}`, cp: req.headers.get("x-cp") === CP, method: body?.method });
     if (req.headers.get("authorization") !== `Bearer ${TOK}` || req.headers.get("x-cp") !== CP) return new Response("no", { status: 401 });
     if (!body || body.id === undefined) return new Response(null, { status: 202 });
@@ -278,7 +279,7 @@ async function trust() {
   // доверенном проекте (в том числе в -p). Хуки проекта claude -p выполняет и без доверия (2.1.310)
   let helperCalls = 0;
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-    const body = req.method === "POST" ? await req.json().catch(() => null) : null;
+    const body = req.method === "POST" ? await rpcBody(req) : null;
     if (req.headers.get("authorization") !== `Bearer ${TOK}`) return new Response("no", { status: 401 });
     helperCalls++;
     if (!body || body.id === undefined) return new Response(null, { status: 202 });

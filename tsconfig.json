@@ -1,0 +1,16 @@
+{
+  // Проверка типов (bun run typecheck, круг 13g): только tsc --noEmit, Bun запускает .ts сам
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "lib": ["ESNext"],
+    "types": ["bun"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src/**/*.ts", "adapters/**/*.ts", "scripts/**/*.ts", "test/**/*.ts"]
+}

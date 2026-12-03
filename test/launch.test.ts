@@ -10,6 +10,7 @@ import { ENGINE } from "../src/load";
 import type { McpServer } from "../src/types";
 import { secretRef } from "../src/vars";
 import { expectCode, expectNotCode } from "./helpers";
+import { type RpcMessage, rpcBody } from "./rpc";
 
 const win = process.platform === "win32";
 const os = win ? "windows" : process.platform === "darwin" ? "macos" : "linux";
@@ -214,7 +215,7 @@ function stubServer(token: string, sse: boolean) {
   const server = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     async fetch(req) {
-      const body = req.method === "POST" ? await req.json().catch(() => null) : null;
+      const body = req.method === "POST" ? await rpcBody(req) : null;
       seen.push({ auth: req.headers.get("authorization"), method: body?.method, session: req.headers.get("mcp-session-id"), version: req.headers.get("mcp-protocol-version") });
       if (req.headers.get("authorization") !== `Bearer ${token}`) return new Response("no", { status: 401 });
       if (req.method === "DELETE") return new Response(null, { status: 200 });
@@ -286,10 +287,10 @@ describe("мост stdio ↔ HTTP", () => {
 
   test("секрет в URL — мост подставляет его из файла", async () => {
     const b = box();
-    let query: string | null = null;
+    let query = null as string | null; // as: присваивается в fetch — иначе TS считает null навсегда
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
       query = new URL(req.url).searchParams.get("key");
-      const body = await req.json();
+      const body = (await req.json()) as RpcMessage;
       if (body.id === undefined) return new Response(null, { status: 202 });
       return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "u", version: "1" } } });
     } });

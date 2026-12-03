@@ -29,7 +29,7 @@ function setupCopy() {
   for (const dir of ["src", "adapters", "examples"]) cpSync(`${ENGINE}/${dir}`, `${engine}/${dir}`, { recursive: true });
   const config = `${f.dir}/new # config`;
   const run = (explicit = true) => {
-    const env = { ...process.env, HOME: f.home, USERPROFILE: f.home, MIKSY_CONFIG: config };
+    const env: Record<string, string | undefined> = { ...process.env, HOME: f.home, USERPROFILE: f.home, MIKSY_CONFIG: config };
     delete env.BUN_INSTALL;
     if (!explicit) { delete env.MIKSY_CONFIG; }
     const r = Bun.spawnSync([process.execPath, `${engine}/src/cli.ts`, "setup", "--yes", "--force"], { cwd: f.dir, env, stdout: "pipe", stderr: "pipe" });

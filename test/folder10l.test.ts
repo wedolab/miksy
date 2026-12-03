@@ -53,7 +53,7 @@ test.skipIf(!known())("подмена без clean: вопрос, доверие
   const st = claudeState(f, "/org/p1");
   expect({ folder: st.folder, ever: st.everTrusted }).toEqual({ folder: folderId(p), ever: true });
   expectCode(f.run(["clean", p]), 0);
-  expect((ledger(f.config) as { trustedFolder?: Record<string, string> }).trustedFolder ?? {}).toEqual({ [Object.keys((ledger(f.config) as { trustedBefore?: object }).trustedBefore ?? {})[0]]: folderId(p) });
+  expect((ledger(f.config) as { trustedFolder?: Record<string, string> }).trustedFolder ?? {}).toEqual({ [Object.keys((ledger(f.config) as { trustedBefore?: object }).trustedBefore ?? {})[0]]: folderId(p)! });
 }, 120000);
 
 test.skipIf(!known())("решение «да» прежней версии (без отпечатка папки) к подменённой папке не применяется", () => {

@@ -266,8 +266,9 @@ export function planMove(name: string, kind: Kind, from: Place, toLevel: string,
   if (kind === "mcp") {
     // Пути от папки запуска: на новом уровне сервер запустится в другой папке
     for (const f of from.files) {
-      let d: { command?: unknown; args?: unknown } | null = null;
-      try { d = parseYaml(readFileSync(join(root, f), "utf8")) as typeof d; } catch { continue; }
+      type Def = { command?: unknown; args?: unknown } | null;
+      let d: Def = null;
+      try { d = parseYaml(readFileSync(join(root, f), "utf8")) as Def; } catch { continue; }
       const cmd = typeof d?.command === "string" ? [d.command] : [];
       const args = Array.isArray(d?.args) ? d.args.map(String).map((a) => a.replace(/^--?[\w-]+=/, "")) : [];
       const rels = [...cmd.filter((c) => !ABS.test(c) && (REL_PATH.test(c) || /[\\/]/.test(c))), ...args.filter((a) => REL_PATH.test(a))];

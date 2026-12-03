@@ -18,6 +18,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { env as boxEnv, lingering, record, results, run as runIn, type Box } from "./r1";
+import { rpcBody } from "../rpc";
 
 const win = process.platform === "win32";
 const HERE = resolve(import.meta.dir);
@@ -177,7 +178,7 @@ async function bridge() {
   const state = { lateInits: 0, lateReady: false, failInits: 0, log: [] as string[] };
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
     const path = new URL(req.url).pathname;
-    const body = req.method === "POST" ? await req.json().catch(() => null) : null;
+    const body = req.method === "POST" ? await rpcBody(req) : null;
     const sid = req.headers.get("mcp-session-id");
     if (req.method === "DELETE") return new Response(null, { status: 200 });
     state.log.push(`${path} ${body?.method}#${body?.id ?? "-"}@${sid ?? "-"}`);
@@ -195,7 +196,7 @@ async function bridge() {
       if (sid === "s1" && body?.id !== undefined) { if (body.id === 3) await Bun.sleep(100); return new Response("gone", { status: 404 }); }
       if (body?.method === "notifications/initialized") { if (sid === "s2") state.lateReady = true; return new Response(null, { status: 202 }); }
       if (sid === "s2" && !state.lateReady) return new Response("not initialized", { status: 409 });
-      return Response.json(listResult(body.id));
+      return Response.json(listResult(body?.id));
     }
     if (path === "/fail") {
       if (body?.method === "initialize") { state.failInits++; return state.failInits === 2 ? new Response("down", { status: 500 }) : Response.json(initResult(body.id), { headers: { "mcp-session-id": `f${state.failInits}` } }); }

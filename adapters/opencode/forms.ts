@@ -33,7 +33,7 @@ export function mcpEntries(mcp: unknown): Record<string, { def: unknown; legacy:
 }
 
 // Включён ли сервер: в прежней форме — enabled, в новой — disabled (enabled там opencode 2 не читает)
-export const serverOn = (d: unknown, legacy: boolean) => isObj(d) && (legacy ? d.enabled !== false : d.disabled !== true);
+export const serverOn = (d: unknown, legacy: boolean): d is Record<string, unknown> => isObj(d) && (legacy ? d.enabled !== false : d.disabled !== true);
 
 // Запись miksy (поля из слоя agents.opencode.raw — в прежней форме) → новая форма: enabled → обратный disabled (enabled
 // не пишется никогда: в новой форме opencode его не читает), timeout-число → {catalog, execution} (так переносит

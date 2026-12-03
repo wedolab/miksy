@@ -299,7 +299,9 @@ function readDecisions(): { all: Decisions; moved: boolean } {
     const to = movePath(dir, movedDecisions.moves);
     if (to === dir) { out[dir] = { ...out[dir], ...d }; continue; }
     moved = true;
-    out[pathKey(to)] = { ...d, ...out[pathKey(to)], rel: movedDecisions.rel(pathKey(to)) };
+    const entry = { ...d, ...out[pathKey(to)] };
+    entry.rel = movedDecisions.rel(pathKey(to)); // поле rel рядом с решениями по агентам — присваиванием, как в saveDecision
+    out[pathKey(to)] = entry;
   }
   return { all: out, moved };
 }

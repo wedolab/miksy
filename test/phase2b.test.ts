@@ -8,7 +8,7 @@ import { emptyState, loadManifest, sha } from "../src/manifest";
 import { pathKey } from "../src/paths";
 import { aclProblem } from "../src/secretfiles";
 import { codex } from "../adapters/codex";
-import { cliFixture, put, expectCode } from "./helpers";
+import { cliFixture, put, expectCode, tomlOf } from "./helpers";
 import { instructionBlock } from "../src/instructions";
 import { KEEP_RUNS, newBackupRun, backup } from "../src/backup";
 import { TOML_END } from "../src/toml";
@@ -61,7 +61,7 @@ test("2б/3: потеря маркеров TOML не теряет владени
   const next = apply(actions, state).state;
   expect(verifyMerges(next)).toEqual([]);
   apply(plan({ files: [], warnings: [] }, { scope: "global" }, machine, next, false), next);
-  expect(Bun.TOML.parse(readFileSync(path, "utf8")).mcp_servers).toEqual({ foreign: { command: "other" } });
+  expect(tomlOf(readFileSync(path, "utf8")).mcp_servers).toEqual({ foreign: { command: "other" } });
 });
 
 test("2б/4: захват чужого own-файла сохраняет неротируемый оригинал, clean восстанавливает", () => {

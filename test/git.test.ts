@@ -111,7 +111,7 @@ describe("git: потерянный ответ — один повтор", () =>
   const real = (argv: string[], opts: { env: Record<string, string | undefined> }) => Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", env: opts.env });
   const empty = (code: number) => ({ exitCode: code, stdout: Buffer.from(""), stderr: Buffer.from("") });
   // Подмена: первые answers вызовов — заданные ответы, дальше — настоящий git; calls — сколько раз запускали
-  const fake = async (answers: ReturnType<typeof empty>[]) => {
+  const fake = async (answers: { exitCode: number | null; stdout: Buffer; stderr: Buffer }[]) => {
     const g = await import("../src/git");
     const state = { calls: 0 };
     g.setGitSpawnForTest((argv, opts) => (state.calls++ < answers.length ? answers[state.calls - 1] : real(argv, opts)));

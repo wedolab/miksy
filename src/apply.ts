@@ -22,7 +22,7 @@ import { stubAdvice, type TeamLink, teamLinkOn } from "./teamlink";
 import { filesUnder, skillText } from "./placement";
 import { allMiksyLines, blocksOf, coveredBy, exactLine, excludeLine, type ExcludeBlock, lineAlive, lineRel, removeBlock, setBlock } from "./excludeblocks";
 import { ensureMachineId, machineId, machineUnknown, noteSkipped } from "./machineid";
-import { editToValue, JsoncError, parseJsonc, readJsoncText, sameValue } from "./jsonc";
+import { editToValue, JsoncError, parseJsonc, readJsoncText } from "./jsonc";
 import { definitionHash, differingFields, mcpTables, ownedTomlParts, parseToml, removeTables, removeTopField, replaceOwnedMcp, setTopField, splitToml, stripMarkers } from "./toml";
 
 // roots — где путь обязан остаться после раскрытия симлинков (проект, домашний каталог);
@@ -361,7 +361,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   if (target.scope === "project" && !projectGitError) {
     try { ex = excludeFile(target.dir); } catch (e) { exError = (e as Error).message; }
   }
-  const blockOwner = ex?.shared ? `${owner}@${target.dir}` : owner;
+  const blockOwner = ex?.shared && target.scope === "project" ? `${owner}@${target.dir}` : owner;
   const legacy = legacyOwner(blockOwner);
   const exText = ex && !escapes(ex.path, ex.root) && existsSync(ex.path) ? readFileSync(ex.path, "utf8") : "";
   // Блоки агента (круг 10z, src/excludeblocks.ts; DESIGN §8.3, «Машины в общей папке»). Своё — только блок с номером этой
@@ -438,10 +438,11 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   const skillVerdict = new Map<string, boolean>(); // каталог skill (логический) → не класть
   // true — файл не пишем (справка уже есть)
   const viaLink = (f: RenderedFile & { mode: "own" }, link: TeamLink): boolean => {
+    if (target.scope !== "project") return false; // ссылки — только у проекта (linkOf)
     const where = `${link.shown ?? link.to} (ссылка ${link.rel} в git)`;
     if (link.refuse) {
       note(link.stub
-        ? `${who}: ${link.refuse}. Skills слоя туда не кладу. Чтобы ${who} видел skills команды: ${stubAdvice(target.dir as string, link.rel)}`
+        ? `${who}: ${link.refuse}. Skills слоя туда не кладу. Чтобы ${who} видел skills команды: ${stubAdvice(target.dir, link.rel)}`
         : `${who}: ${link.refuse} — skills слоя туда не кладу; если команда так задумала, делать ничего не нужно`);
       return true;
     }
@@ -452,7 +453,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       return true;
     }
     const c = f.path.match(collectionRx());
-    if (!c || target.scope !== "project") return false;
+    if (!c) return false;
     const dirRel = c[1];
     if (skillVerdict.has(dirRel)) return skillVerdict.get(dirRel)!;
     const name = dirRel.split("/").pop()!;
@@ -703,7 +704,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
   const gone = new Map<string, "delete" | "block">();
   const goneLines = new Map<string, "delete" | "block">();
   const goneRels = new Set<string>(); // пути проекта этих строк
-  for (const line of target.scope === "project" && mark ? current : []) {
+  if (target.scope === "project" && mark) for (const line of current) {
     const r = lineRel(line);
     if (line.endsWith("/") || !safeRelative(r)) continue;
     const path = abs("project", r);
@@ -1141,7 +1142,7 @@ export function plan(result: RenderResult, target: Target, machine: Machine, pre
       // оставляет (файл miksy другой машины в общей облачной папке: снять строку — открыть его git; круг 6x);
       // остальные (с меткой под строкой каталога, без метки) и при clean git увидит, когда строка не нужна файлам
       // miksy (docs/uninstall.md: убрать вручную)
-      const rendered = new Map(result.files.filter((f) => f.base === "project" && f.mode === "own").map((f) => [f.path, f]));
+      const rendered = new Map(result.files.filter((f): f is RenderedFile & { mode: "own" } => f.base === "project" && f.mode === "own").map((f) => [f.path, f]));
       // Отслеживается git — не скрываем (сбой git — считаем отслеживаемым: не прятать то, о чём ничего не известно)
       const untracked = (r: string) => {
         if (tracked.has(r)) return false;
@@ -1790,7 +1791,7 @@ export function verifyMerges(state: TargetState, written?: Action[], owner?: str
   const lost: string[] = [];
   for (const [file, keys] of Object.entries(state.merges)) {
     const checked = written ? Object.fromEntries(Object.entries(keys).map(([k, names]) => [k, names.filter((n) => written.some((a) =>
-      a.kind === "merge" && pathKey(a.abs) === pathKey(file) && JSON.stringify(a.key) === k && (n in a.set || a.adopt.includes(n))))]).filter(([, ns]) => (ns as string[]).length)) : keys;
+      a.kind === "merge" && pathKey(a.abs) === pathKey(file) && JSON.stringify(a.key) === k && (n in a.set || a.adopt.includes(n))))] as const).filter(([, ns]) => ns.length)) : keys;
     if (!Object.keys(checked).length) continue;
     let doc: unknown;
     try {

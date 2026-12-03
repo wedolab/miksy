@@ -89,7 +89,7 @@ test("секрет в args stdio-сервера — предупреждение
 describe("страж assertNoSecret в renderFor", () => {
   const machine = { workspace: "/ws", os: "linux" as const, home: process.env.HOME!.replaceAll("\\", "/"), vars: {} };
   const t = { cfg: { ...merge([], "linux"), mcp: [{ item: { name: "s", command: "x", env: { T: "${TOK}" } }, layer: "l" }] }, target: { scope: "global" as const }, title: "~" };
-  const adapter = (files: (cfg: any) => any[]): Adapter => ({ id: "fake", nativeMcp: () => null, render: (cfg) => ({ files: files(cfg), warnings: [] }) });
+  const adapter = (files: (cfg: any) => any[]): Adapter => ({ id: "fake", title: "Fake", detect: { commands: [], dirs: [] }, program: { name: "fake", commands: [] }, nativeMcp: () => null, render: (cfg) => ({ files: files(cfg), warnings: [] }) });
   const secrets = { TOK: "tok_value_12345678" };
 
   test("метка ссылки в MCP-файле — отказ цели", () => {

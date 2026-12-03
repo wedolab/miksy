@@ -1,7 +1,8 @@
-# Полный bun test. Пока репо приватный, минуты Actions общие для всей организации (macOS — в 10 раз
-# дороже Linux): запуск только вручную (Actions → test → Run workflow) и только на Linux. Публичному репо
-# Actions бесплатны: тогда — на каждый пуш в main/stable и PR, на Linux, Windows и macOS. Править файл при
-# публикации не нужно — условия ниже переключаются сами
+# Проверка типов (typecheck) — на каждый пуш и PR, только Linux, быстрая.
+# Полный bun test: пока репо приватный, минуты Actions общие для всей организации (macOS — в 10 раз дороже Linux):
+# запуск только вручную (Actions → test → Run workflow) и только на Linux. Публичному репо Actions бесплатны: тогда —
+# на каждый пуш в main/stable и PR, на Linux, Windows и macOS. Править файл при публикации не нужно — условия ниже
+# переключаются сами
 name: test
 
 on:
@@ -18,6 +19,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Проверка типов (круг 13g): быстрая, на каждый пуш и PR, не ждёт тестов
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3 # минимальная из engines в package.json
+      # Только TypeScript и типы Bun (devDependencies), версии — из bun.lock
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
   test:
     if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     strategy:

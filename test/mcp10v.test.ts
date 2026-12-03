@@ -10,6 +10,7 @@ import { hasTag, oldEngine, oldRunner } from "./fixes021b-helpers";
 import { codex } from "../adapters/codex";
 import { shimNotes, shimPath, shimText } from "../src/shim";
 import type { Machine } from "../src/types";
+import { rpcBody } from "./rpc";
 
 const win = process.platform === "win32";
 const OS = win ? "windows" : process.platform === "darwin" ? "macos" : "linux";
@@ -47,9 +48,9 @@ describe("HTTP с секретом в заголовке — мост через
   }, 60000);
 
   test("miksy mcp … --bridge в окружении как у Codex: запрос уходит на HTTP-сервер с заголовком из секрета, ответ — в stdout", async () => {
-    let auth: string | null = null;
+    let auth = null as string | null; // as: присваивается в fetch — иначе TS считает null навсегда
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-      const body = await req.json().catch(() => null) as { id?: unknown; method?: string } | null;
+      const body = await rpcBody(req) as { id?: unknown; method?: string } | null;
       auth = req.headers.get("authorization");
       if (body?.method === "initialize") return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "stub", version: "1" } } });
       return new Response(null, { status: 202 });

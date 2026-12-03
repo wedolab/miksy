@@ -88,7 +88,7 @@ describe.skipIf(!WIN)("Windows: setup создаёт и обновляет сп�
     const f = cliFixture();
     const bunDir = `${f.dir}/bun-install`;
     mkdirSync(`${bunDir}/bin`, { recursive: true });
-    const env = { ...process.env, MIKSY_CONFIG: f.config, HOME: f.home, USERPROFILE: f.home, BUN_INSTALL: bunDir };
+    const env: Record<string, string | undefined> = { ...process.env, MIKSY_CONFIG: f.config, HOME: f.home, USERPROFILE: f.home, BUN_INSTALL: bunDir };
     const setup = () => {
       const r = Bun.spawnSync([process.execPath, CLI, "setup", "--yes"], { cwd: f.dir, env, stdout: "pipe", stderr: "pipe" });
       return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };

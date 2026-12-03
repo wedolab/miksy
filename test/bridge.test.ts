@@ -10,6 +10,7 @@ import { createLauncher } from "../src/launch";
 import { ENGINE } from "../src/load";
 import type { McpServer } from "../src/types";
 import { secretRef } from "../src/vars";
+import { rpcBody } from "./rpc";
 
 const win = process.platform === "win32";
 const os = win ? "windows" : process.platform === "darwin" ? "macos" : "linux";
@@ -76,7 +77,7 @@ describe("мост: безопасность", () => {
  got.push(req.headers.get("x-api-key")); return Response.json(listResult(2)); } });
     const main = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       if (body?.method === "initialize") return Response.json(initResult(body.id));
       if (body?.id === undefined) return new Response(null, { status: 202 });
       return new Response(null, { status: 307, headers: { location: `http://127.0.0.1:${other.port}/mcp` } });
@@ -96,7 +97,7 @@ describe("мост: безопасность", () => {
     const proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch() { proxied++; return new Response("proxy", { status: 502 }); } });
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       if (body?.id === undefined) return new Response(null, { status: 202 });
       return Response.json(body.method === "initialize" ? initResult(body.id) : listResult(body.id));
     } });
@@ -122,7 +123,7 @@ describe("мост: безопасность", () => {
     const b = box();
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       if (body?.id === undefined) return new Response(null, { status: 202 });
       if (body.method === "initialize") return Response.json(initResult(body.id));
       // Поток: одно уведомление, затем обрыв соединения (сервер закрывает сокеты)
@@ -167,7 +168,7 @@ describe("мост: ответ на каждый запрос", () => {
     const seen: { method?: string; http: string; version: string | null }[] = [];
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = req.method === "POST" ? await req.json().catch(() => null) : null;
+      const body = req.method === "POST" ? await rpcBody(req) : null;
       seen.push({ method: body?.method, http: req.method, version: req.headers.get("mcp-protocol-version") });
       if (req.method === "DELETE") return new Response(null, { status: 200 });
       if (body?.id === undefined) return new Response(null, { status: 202 });
@@ -193,7 +194,7 @@ describe("мост: ответ на каждый запрос", () => {
     let initialized = 0;
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       const sid = req.headers.get("mcp-session-id");
       if (body?.method === "initialize") { inits++; return Response.json(initResult(body.id), { headers: { "mcp-session-id": `s${inits}` } }); }
       if (sid === "s1") return new Response("gone", { status: 404 });

@@ -198,8 +198,8 @@ function validState(state: unknown): state is TargetState {
   if (state.made !== undefined && state.made !== true) return false;
   if (state.blocks !== undefined && (!record(state.blocks) || !Object.values(state.blocks).every((v) => typeof v === "string"))) return false;
   if (state.originals !== undefined && (!record(state.originals) || !Object.values(state.originals).every((v) => record(v) && typeof v.path === "string" && typeof v.hash === "string"))) return false;
-  for (const t of Object.values(state.toml ?? {})) if (t.definitions !== undefined && (!record(t.definitions) || !Object.values(t.definitions).every((v) => typeof v === "string"))) return false;
-  for (const t of Object.values(state.toml ?? {})) if (t.fields !== undefined && (!record(t.fields) || !Object.values(t.fields).every((v) => typeof v === "string"))) return false;
+  for (const t of Object.values(state.toml ?? {}).filter(record)) if (t.definitions !== undefined && (!record(t.definitions) || !Object.values(t.definitions).every((v) => typeof v === "string"))) return false;
+  for (const t of Object.values(state.toml ?? {}).filter(record)) if (t.fields !== undefined && (!record(t.fields) || !Object.values(t.fields).every((v) => typeof v === "string"))) return false;
   if (state.trust !== undefined && (!record(state.trust) || !Object.entries(state.trust).every(([id, v]) => names(JSON.parse(id)) && record(v) && ["json", "toml"].includes(v.format) && names(v.key) && [true, "trusted"].includes(v.value) && [undefined, false].includes(v.previous)))) return false;
   return true;
 }
@@ -220,7 +220,7 @@ export function loadManifest(path = manifestPath()): Manifest {
     if (m.agentDirsWas !== undefined && (!record(m.agentDirsWas) || !Object.values(m.agentDirsWas).every((v) => names(v)))) delete m.agentDirsWas;
     if (m.made !== undefined && !validMade(m.made)) throw new Error();
     // Справочное (круг 13a): неверная форма — отметок нет, учёт не повреждён
-    if (m.adoptedDirs !== undefined && (!record(m.adoptedDirs) || !Object.values(m.adoptedDirs).every((x) => record(x) && ["agent", "name", "hash", "at"].every((k) => typeof x[k] === "string")))) delete m.adoptedDirs;
+    if (m.adoptedDirs !== undefined && (!record(m.adoptedDirs) || !Object.values(m.adoptedDirs).every((x) => record(x) && (["agent", "name", "hash", "at"] as const).every((k) => typeof x[k] === "string")))) delete m.adoptedDirs;
     if (m.adopted !== undefined && (!record(m.adopted) || !Object.entries(m.adopted).every(([id, v]) => id.includes("|") && record(v) && Object.values(v).every((x) => record(x) && typeof x.hash === "string" && typeof x.at === "string")))) delete m.adopted;
     if (m.trustedFolder !== undefined && (!record(m.trustedFolder) || !Object.values(m.trustedFolder).every((v) => typeof v === "string"))) throw new Error();
     for (const [id, state] of Object.entries(m.targets)) {

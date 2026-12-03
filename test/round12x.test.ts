@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { cliFixture, expectCode, put, said, withShim } from "./helpers";
+import { cliFixture, expectCode, isOwn, put, said, withShim } from "./helpers";
 import { createLauncher, DeliveryError, scriptName, teamCmd } from "../src/launch";
 import { shimState, shimText } from "../src/shim";
 import { parseToml } from "../src/toml";
@@ -243,7 +243,7 @@ describe("12x: сервер команды без Bun рядом", () => {
       const cmd = scriptName("t1", "stdio");
       expect({ os, files }).toEqual({ os, files: os === "windows" ? [`${cmd}.team.cmd`, `${cmd}.team.json`, `${scriptName("t2", "stdio")}.team.json`].sort() : [`${cmd}.team.json`, `${scriptName("t2", "stdio")}.team.json`].sort() });
       expect(l.notes.some((n) => n.includes("mcp t2: сервер команды на Windows запускается через Bun miksy"))).toBe(os === "windows");
-      if (os === "windows") expect(JSON.parse(l.files().find((x) => x.path.endsWith(`${cmd}.team.json`))!.content!).exe).toBe("C:\\n\\node.exe");
+      if (os === "windows") expect(JSON.parse(l.files().filter(isOwn).find((x) => x.path.endsWith(`${cmd}.team.json`))!.content).exe).toBe("C:\\n\\node.exe");
     }
   });
 });

@@ -7,7 +7,7 @@ import { currentGlobal, currentProject, readJsonc, strictJson } from "../adapter
 import type { Machine, Resolved } from "../src/types";
 import { plan } from "../src/apply";
 import { emptyState } from "../src/manifest";
-import { expectCode } from "./helpers";
+import { expectCode, isOwn } from "./helpers";
 
 const temp = mkdtempSync(join(tmpdir(), "antigravity-test-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -76,7 +76,7 @@ describe("antigravity adapter", () => {
       expect(r.warnings).toEqual([]);
 
       // 1. Инструкции
-      const md = r.files.find((f) => f.path === ".gemini/GEMINI.md");
+      const md = r.files.filter(isOwn).find((f) => f.path === ".gemini/GEMINI.md");
       expect(md).toBeDefined();
       expect(md?.mode).toBe("own");
       expect(md?.base).toBe("home");
@@ -130,13 +130,13 @@ describe("antigravity adapter", () => {
       expect(r.warnings).toEqual([]);
 
       // 1. Манифест плагина
-      const manifest = r.files.find((f) => f.path === ".agents/plugins/miksy/plugin.json");
+      const manifest = r.files.filter(isOwn).find((f) => f.path === ".agents/plugins/miksy/plugin.json");
       expect(manifest).toBeDefined();
       expect(manifest?.mode).toBe("own");
       expect(JSON.parse(manifest!.content)).toEqual({ name: "miksy" });
 
       // 2. Инструкции
-      const md = r.files.find((f) => f.path === ".agents/plugins/miksy/rules/AGENTS.md");
+      const md = r.files.filter(isOwn).find((f) => f.path === ".agents/plugins/miksy/rules/AGENTS.md");
       expect(md).toMatchObject({
         base: "project",
         path: ".agents/plugins/miksy/rules/AGENTS.md",
@@ -159,7 +159,7 @@ describe("antigravity adapter", () => {
       });
 
       // 4. Project MCP в mcp_config.json плагина
-      const mcpFile = r.files.find((f) => f.path === ".agents/plugins/miksy/mcp_config.json");
+      const mcpFile = r.files.filter(isOwn).find((f) => f.path === ".agents/plugins/miksy/mcp_config.json");
       expect(mcpFile).toBeDefined();
       expect(mcpFile?.mode).toBe("own");
       expect(JSON.parse(mcpFile!.content)).toEqual({
@@ -229,7 +229,7 @@ describe("antigravity adapter", () => {
         notes: [],
       };
       const r = antigravity.render(cfg, { scope: "project", dir: project, rel: "project" }, machine);
-      const skillFile = r.files.find((f) => f.path === ".agents/plugins/miksy/skills/s/SKILL.md");
+      const skillFile = r.files.filter(isOwn).find((f) => f.path === ".agents/plugins/miksy/skills/s/SKILL.md");
       expect(skillFile?.content).toContain("Patched body");
     });
   });

@@ -8,7 +8,7 @@ import { cliFixture, expectCode, put, said } from "./helpers";
 import { readJsoncText } from "../src/jsonc";
 
 const win = process.platform === "win32";
-const v = (version?: string) => ({ env: version ? { MIKSY_TEST_OPENCODE_VERSION: version } : {} });
+const v = (version?: string): { env: Record<string, string> } => ({ env: version ? { MIKSY_TEST_OPENCODE_VERSION: version } : {} });
 
 function world(value = "s3cr3t-value") {
   const f = cliFixture({ agents: ["opencode"], projects: ["Org/p1"] });

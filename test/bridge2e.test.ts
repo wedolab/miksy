@@ -10,6 +10,7 @@ import { createLauncher } from "../src/launch";
 import { ENGINE } from "../src/load";
 import type { McpServer } from "../src/types";
 import { secretRef } from "../src/vars";
+import { rpcBody } from "./rpc";
 
 const win = process.platform === "win32";
 const os = win ? "windows" : process.platform === "darwin" ? "macos" : "linux";
@@ -84,7 +85,7 @@ describe("Г4: мост — уведомления и восстановлени
     const make = box();
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       if (req.method === "DELETE") return new Response(null, { status: 200 });
       if (body?.method === "initialize") return Response.json(initResult(body.id), { headers: { "mcp-session-id": "s1" } });
       // Уведомление: 200 и поток без конца
@@ -106,7 +107,7 @@ describe("Г4: мост — уведомления и восстановлени
     const log: string[] = [];
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       const sid = req.headers.get("mcp-session-id");
       if (req.method === "DELETE") return new Response(null, { status: 200 });
       log.push(`${body?.method}#${body?.id ?? "-"}@${sid ?? "-"}`);
@@ -125,7 +126,7 @@ describe("Г4: мост — уведомления и восстановлени
       }
       if (body?.method === "notifications/initialized") { if (sid === "s2") ready = true; return new Response(null, { status: 202 }); }
       if (sid === "s2" && !ready) return new Response("not initialized", { status: 409 });
-      return Response.json(listResult(body.id));
+      return Response.json(listResult(body?.id));
     } });
     try {
       const a = agent(make({ name: "l", url: `http://127.0.0.1:${server.port}/mcp`, headers: { Authorization: `Bearer ${secretRef("TOK")}` } }));
@@ -144,7 +145,7 @@ describe("Г4: мост — уведомления и восстановлени
     let inits = 0;
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       const sid = req.headers.get("mcp-session-id");
       if (req.method === "DELETE") return new Response(null, { status: 200 });
       if (body?.method === "initialize") {
@@ -175,7 +176,7 @@ describe("Г5: мост — маскировка без порчи JSON-RPC", ()
     const make = box({ NUM: "1234", PIN: "abc", TOK: "tok_A1b2-C3d4.E5f6_G7h8" });
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { if (req.method === "GET") return new Response(null, { status: 405 }); // круг 12w: потока сообщений у заглушки нет
 
-      const body = await req.json().catch(() => null);
+      const body = await rpcBody(req);
       if (req.method === "DELETE") return new Response(null, { status: 200 });
       if (body?.method === "initialize") return Response.json(initResult(body.id));
       if (body?.id === undefined) return new Response(null, { status: 202 });

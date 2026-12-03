@@ -337,7 +337,7 @@ export function createLauncher(o: LaunchOptions): Launcher {
     return false;
   };
   let runs = 0;
-  const self = {
+  const self: Launcher = {
     os: o.os,
     runs: () => runs,
     canRun: (name: string) => placeOk && portableName(name),

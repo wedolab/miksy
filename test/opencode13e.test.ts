@@ -9,7 +9,7 @@ import { readJsoncText } from "../src/jsonc";
 import { substitute } from "../src/vars";
 
 const win = process.platform === "win32";
-const v = (version?: string) => ({ env: version ? { MIKSY_TEST_OPENCODE_VERSION: version } : {} });
+const v = (version?: string): { env: Record<string, string> } => ({ env: version ? { MIKSY_TEST_OPENCODE_VERSION: version } : {} });
 
 describe("13e: правила .cmd-обёртки — только для обёртки", () => {
   const machine = (os: "windows" | "macos") => ({ home: "/h", workspace: "/w", os, vars: {} });
@@ -105,7 +105,7 @@ describe("13e: sync — opencode 2.1+ на Windows пишет сервер с \"
     const psec = JSON.stringify(project.mcp.servers.psec);
     expect(psec).toContain("mcp");
     expect(psec).not.toContain("{file:");
-    const why = w.run(["mcp", "opencode", "Org/p1", "psec"], { ...v("2.1.4"), input: "" });
+    const why = w.run(["mcp", "opencode", "Org/p1", "psec"], v("2.1.4"));
     expect(why.out + why.err).toMatch(/содержит "/);
   });
 });

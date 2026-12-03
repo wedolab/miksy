@@ -11,7 +11,7 @@ import { opencodeMajor } from "../adapters/opencode/version";
 import { canonical } from "../src/paths";
 import { rcAddsDir } from "../src/setup";
 import type { Machine, Resolved } from "../src/types";
-import { cliFixture, put, expectCode, mcpWrapper, portableRuns, withShim } from "./helpers";
+import { cliFixture, put, expectCode, isOwn, mcpWrapper, portableRuns, withShim } from "./helpers";
 
 const win = process.platform === "win32";
 const os = win ? "windows" as const : process.platform === "darwin" ? "macos" as const : "linux" as const;
@@ -52,7 +52,7 @@ describe("Antigravity: подсказка call_mcp_tool в правилах пл
       instructions: instructions ? [{ item: { file: "rule.md", path: `${dir}/rule.md` }, layer: "workspace" }] : [],
       mcp: mcp.map((name) => ({ item: { name, command: "npx", args: [name] }, layer: "workspace" })),
     });
-    const rules = (c: Resolved) => antigravity.render(c, target, machine).files.find((f) => f.path === ".agents/plugins/miksy/rules/AGENTS.md")?.content;
+    const rules = (c: Resolved) => antigravity.render(c, target, machine).files.filter(isOwn).find((f) => f.path === ".agents/plugins/miksy/rules/AGENTS.md")?.content;
     return { machine, cfg, rules };
   };
 

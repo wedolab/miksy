@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { expect } from "bun:test";
 import { placeSlug, scriptName } from "../src/launch";
 import { shimFiles, shimPath } from "../src/shim";
+import type { RenderedFile } from "../src/adapter";
 
 export const CLI = resolve(import.meta.dir, "..", "src", "cli.ts");
 
@@ -113,8 +114,8 @@ export function expectCode(r: Ran, want: number | null) {
   expect(got, `код выхода ${got} вместо ${want}${said1(r)}`).toBe(want);
 }
 export function expectCodeIn(r: Ran, allowed: (number | null)[]) {
-  const got = codeOf(r);
-  if (allowed.includes(got ?? null)) return expect(allowed).toContain(got);
+  const got = codeOf(r) ?? null;
+  if (allowed.includes(got)) return expect(allowed).toContain(got);
   expect(allowed, `код выхода ${got} — ожидался один из ${allowed.join(", ")}${said1(r)}`).toContain(got);
 }
 export function expectNotCode(r: Ran, not: number | null) {
@@ -137,3 +138,8 @@ export function restoreEnv(saved: Record<string, string | undefined>) {
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
 }
+
+// Файл адаптера целиком (mode own — у него есть content): r.files.filter(isOwn).find(...)
+export const isOwn = (f: RenderedFile): f is RenderedFile & { mode: "own" } => f.mode === "own";
+// Разобранный TOML для проверок (Bun.TOML.parse по типам — object)
+export const tomlOf = (text: string): Record<string, any> => Bun.TOML.parse(text) as Record<string, any>;

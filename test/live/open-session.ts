@@ -53,7 +53,7 @@ const waitFor = async (s: S, rx: RegExp, ms = 30000) => {
 const open = async (proj: string): Promise<S> => {
   let buf = "";
   const p = Bun.spawn([CLAUDE], { cwd: `${ws}/${proj}`, env: claudeEnv, terminal: { cols: 140, rows: 45, data(_t: any, d: any) { buf += typeof d === "string" ? d : new TextDecoder().decode(d); } } } as any);
-  const s: S = { p, name: proj, screen: () => plain(buf), send: (x) => p.terminal.write(x) };
+  const s: S = { p, name: proj, screen: () => plain(buf), send: (x) => p.terminal!.write(x) };
   await Bun.sleep(4000);
   if (/trust/i.test(s.screen()) && /Yes,/i.test(s.screen())) { console.log(`  ${proj}: вопрос о доверии → да`); s.send("\x1b[B"); await Bun.sleep(400); s.send("\r"); await Bun.sleep(2000); }
   await waitFor(s, /for shortcuts|shift\+tab|for agents/i, 20000);

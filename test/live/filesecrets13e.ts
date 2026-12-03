@@ -98,7 +98,7 @@ for (const [n, v] of CASES) {
   const line = list.split("\n").find((l) => new RegExp(`\\b${n}\\b`).test(l))?.trim() ?? "";
   const st = /connected/i.test(line) && !/fail/i.test(line) ? "connected" : line ? "failed" : "—";
   const ev = existsSync(`${logs}/${n}.jsonl`) ? readFileSync(`${logs}/${n}.jsonl`, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((e) => e.ev === "start") : null;
-  const ok = (x: { sha: string } | null | undefined, want: string) => (!ev ? "—" : x?.sha === sha(want) ? "да" : `НЕТ (${x ? x.len + " байт" : "нет"})`);
+  const ok = (x: { sha: string; len?: number } | null | undefined, want: string) => (!ev ? "—" : x?.sha === sha(want) ? "да" : `НЕТ (${x ? x.len + " байт" : "нет"})`);
   const cells = [ok(ev?.v, v), ok(ev?.w, `pre-${v}`), ok(ev?.args?.[0], `--token=${v}`)];
   if (entry && (st !== "connected" || cells.some((c) => c !== "да"))) bad++;
   console.log(`${n.padEnd(9)} | ${how.padEnd(10)} | ${st.padEnd(10)} | ${cells[0].padEnd(11)} | ${cells[1].padEnd(12)} | ${cells[2].padEnd(8)} | ${ev?.parent ?? "—"}`);

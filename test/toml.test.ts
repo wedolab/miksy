@@ -11,6 +11,7 @@ import { emptyState } from "../src/manifest";
 import { mcpTables, replaceTomlBlock, splitToml, TOML_BEGIN, TOML_END, tomlValue } from "../src/toml";
 const T = "mcp_servers"; // таблица MCP Codex (adapters/codex: mcpTable)
 import type { RenderResult } from "../src/adapter";
+import { tomlOf } from "./helpers";
 
 const temp = mkdtempSync(join(tmpdir(), "toml-test-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -43,13 +44,13 @@ describe("TOML block", () => {
     const { state } = apply(plan(r, target, machine, emptyState(), false), emptyState());
     const text = readFileSync(path, "utf8");
     expect(splitToml(T, text).outside).toBe(prefix);
-    expect(Bun.TOML.parse(text).model).toBe("user-model");
+    expect(tomlOf(text).model).toBe("user-model");
     expect(verifyMerges(state)).toEqual([]);
     expect(plan(r, target, machine, state, false)).toEqual([]);
     // Пользователь изменил свой prefix после sync; обновление блока сохраняет его.
     writeFileSync(path, text.replace("user-model", "changed-model"));
     const { state: updated } = apply(plan(result({ two: { url: "https://example.com", http_headers: { Authorization: "Bearer value" } } }), target, machine, state, false), state);
-    expect(Object.keys(Bun.TOML.parse(readFileSync(path, "utf8")).mcp_servers as object)).toEqual(["two"]);
+    expect(Object.keys(tomlOf(readFileSync(path, "utf8")).mcp_servers as object)).toEqual(["two"]);
     const { state: cleaned } = apply(plan(empty, target, machine, updated, false), updated);
     expect(readFileSync(path, "utf8")).toBe(prefix.replace("user-model", "changed-model"));
     expect(cleaned).toEqual(emptyState());
@@ -127,7 +128,7 @@ describe("TOML block", () => {
     expect(readFileSync(f2.path, "utf8")).toBe(before);
     const { state: taken } = apply(plan(result({ a: { command: "bin" } }), target, f2.machine, emptyState(), true), emptyState());
     const text = readFileSync(f2.path, "utf8");
-    expect(Bun.TOML.parse(text).mcp_servers).toEqual({ extra: { command: "mine" }, a: { command: "bin" } });
+    expect(tomlOf(text).mcp_servers).toEqual({ extra: { command: "mine" }, a: { command: "bin" } });
     expect(splitToml(T, text).servers).toEqual({ a: { command: "bin" } });
     expect(text.startsWith(f2.prefix)).toBe(true);
     // Повторный sync стабилен: ни конфликтов, ни правок
@@ -166,8 +167,8 @@ describe("TOML block", () => {
     const { state: updated } = apply(plan(result({ b: { command: "new" } }), target, machine, state, false), state);
     const text = readFileSync(path, "utf8");
     expect(text.endsWith(tail)).toBe(true);
-    expect(Object.keys(Bun.TOML.parse(text).mcp_servers as object)).toEqual(["b"]);
-    expect((Bun.TOML.parse(text).projects as Record<string, { trust_level: string }>)["D:\\work\\x"].trust_level).toBe("trusted");
+    expect(Object.keys(tomlOf(text).mcp_servers as object)).toEqual(["b"]);
+    expect((tomlOf(text).projects as Record<string, { trust_level: string }>)["D:\\work\\x"].trust_level).toBe("trusted");
     apply(plan(empty, target, machine, updated, false), updated);
     expect(readFileSync(path, "utf8")).toBe(prefix + tail);
   });

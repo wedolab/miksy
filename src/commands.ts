@@ -40,7 +40,7 @@ import { prepareSandbox, syncOut } from "./sync";
 import { applyMark, layerPath, markPlan, plainDirs, plainText, targetDir } from "./target";
 import { type AgentId, formatTeamSkills, safeName, scanTeamSkills, type TeamSkill } from "./teamskills";
 import { type OffItems, projectSwitch } from "./offswitch";
-import type { Adapter, TeamStatus, UserEntry } from "./adapter";
+import type { Adapter, Target, TeamStatus, UserEntry } from "./adapter";
 import { userSeen, userText } from "./userentries";
 import { freshTeamAsks, freshTeamNotes, projectNotes, scanTeamMcp, teamNotesText, teamPending } from "./teammcp";
 import type { Machine, McpServer, Resolved } from "./types";
@@ -362,7 +362,7 @@ function groupWarnings(adapter: Adapter, t: TargetSpec, manifest: Manifest, mach
 
 // Учёт помнит, что цель записана как группа: снятую пометку sync --all найдёт по нему. clean пометку
 // не снимает: цель с оставшимся содержимым (конфликт очистки) остаётся бывшей группой, пустая — уходит из учёта
-const isGroup = (cmd: "sync" | "clean", t: TargetSpec) => cmd === "sync" && t.target.scope === "project" && !!t.target.group;
+const isGroup = (cmd: "sync" | "clean", t: TargetSpec): t is TargetSpec & { target: Target & { scope: "project" } } => cmd === "sync" && t.target.scope === "project" && !!t.target.group;
 function markGroup(state: TargetState, cmd: "sync" | "clean", t: TargetSpec) {
   if (isGroup(cmd, t)) state.group = true;
   else if (cmd === "sync") delete state.group;
@@ -681,9 +681,9 @@ function runTarget(
     // Доверие ставил miksy — и по записи доверия без everTrusted (учёт 0.1.x/0.2.0; рецензия 7c A, п. 2)
     // И отпечаток папки (круг 10l). Подменённой — только если доверие miksy после этого запуска стоит (план его не снял:
     // ваше «да» этой папке или исполняемых настроек и ответов в окне Claude в ней нет); иначе её ответы не ваши
-    if (cmd === "sync" && st && reached && !("dry-run" in flags) && remembersTrust(adapter) && trustedByMiksy(st) && (!isReplaced(whole) || Object.keys(st.trust ?? {}).length > 0)) {
+    if (cmd === "sync" && st && reached && !("dry-run" in flags) && t.target.scope === "project" && remembersTrust(adapter) && trustedByMiksy(st) && (!isReplaced(whole) || Object.keys(st.trust ?? {}).length > 0)) {
       const print = dialogPrint(adapter.id, t.target.dir, ownApprovals(st, t.target.dir));
-      if (st.dialog !== print) { st.dialog = print; dirty = true; }
+      if (print !== null && st.dialog !== print) { st.dialog = print; dirty = true; }
       const folder = folderId(t.target.dir);
       if (folder && st.folder !== folder) { st.folder = folder; dirty = true; }
     }
@@ -895,6 +895,7 @@ const remembersTrust = (adapter: Adapter) => !!adapter.trust?.dialog;
 // И отпечаток папки (круг 10l): подменят после clean — отметка не действует
 function rememberTrust(manifest: Manifest, id: string, dir: string): boolean {
   const print = dialogPrint(id.slice(0, id.indexOf("|")), dir, ownApprovals(manifest.targets[id], dir));
+  if (print === null) return false; // агент без окна доверия (remembersTrust)
   const folder = folderId(dir);
   if (manifest.trustedBefore?.[id] === print && manifest.trustedFolder?.[id] === folder) return false;
   (manifest.trustedBefore ??= {})[id] = print;
@@ -1065,7 +1066,7 @@ function applyTrust(adapter: Adapter, machine: Machine, t: TargetSpec, manifest:
     const title = `${decisionTitle(agent)} ${t.title}`;
     for (const w of why) console.log(`  предупреждение: ${w}`);
     console.log(conflicted.length
-      ? `  ${title}: доверие не поставлено — в конфликте ${conflicted.length === 1 ? "файл" : "файлы"} ${conflicted.join(", ")}. Перезаписать ${conflicted.length === 1 ? "его файлом" : "их файлами"} miksy (бэкап будет) и поставить доверие: miksy sync ${quoteArg(t.target.dir)} --agent ${adapter.id} --force`
+      ? `  ${title}: доверие не поставлено — в конфликте ${conflicted.length === 1 ? "файл" : "файлы"} ${conflicted.join(", ")}. Перезаписать ${conflicted.length === 1 ? "его файлом" : "их файлами"} miksy (бэкап будет) и поставить доверие: miksy sync ${t.target.scope === "project" ? quoteArg(t.target.dir) : "--global"} --agent ${adapter.id} --force`
       : `  ${title}: доверие не поставлено (причина — выше); решение подействует, когда причины не станет`);
     return conflicted.length;
   };
@@ -1839,10 +1840,12 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       // Папки нет, а в учёте о ней — только отметка «проект забыт» (записей нет: clean до неё не доходит и молчал бы):
       // сказать, что осталось и чем убрать; с --forget — убрать отметку (выпуск 0.2.2, A3 е)
       if (cmd === "clean") for (const t of targets) {
-        if (t.target.scope !== "project" || !stranded(t.target.dir, machine) || unreachable.some((s) => s.dir === t.target.dir)) continue;
+        if (t.target.scope !== "project") continue;
+        const dir = t.target.dir;
+        if (!stranded(dir, machine) || unreachable.some((s) => s.dir === dir)) continue;
         const ids = forgetting.map((a) => targetId(a, t.target)).filter((id) => manifest.forgotten?.[id]);
         if (!ids.length) continue;
-        const dir = t.target.dir, names = ids.map((id) => id.slice(0, id.indexOf("|"))).join(", ");
+        const names = ids.map((id) => id.slice(0, id.indexOf("|"))).join(", ");
         const only = flags.agent ? ` --agent ${flags.agent}` : "";
         if (!("forget" in flags)) {
           console.log(`\nПапки ${dir} нет (${outsideRoots(dir, machine) ? "она вне workspace" : "её корень недоступен"}): записанного туда учёт не помнит, осталась только отметка «проект забыт» (${names}) — по ней miksy узнает свои файлы, если папка вернётся (тогда — miksy clean ${quoteArg(dir)}${only}). Папки больше не будет — убрать отметку: miksy clean ${quoteArg(dir)} --forget${only}`);
@@ -2361,7 +2364,7 @@ function command(cmd: string, flags: Record<string, string>, positional: string[
       if (connected && !rest.length) throw new UsageError(`${id} — единственный агент в agents: без него список пуст, а пустой (не заданный) agents значит «все агенты». Отключить всех — miksy clean --global и miksy clean --all`);
       if (connected) console.log(`local/machine.yaml: agents [${(listed ?? known).join(", ")}] → [${rest.join(", ")}]${listed ? "" : " (agents не был задан — подключены были все)"}`);
       else console.log(`${id} уже не в agents (local/machine.yaml), но записанное им осталось — уберу его.`);
-      const force = "force" in flags ? { force: "" } : {};
+      const force: Record<string, string> = "force" in flags ? { force: "" } : {};
       console.log(`\nПлан: убрать записанное агенту ${id} (miksy clean --global --agent ${id} и miksy clean --all --agent ${id}):\n`);
       resetRun();
       let planned = command("clean", { global: "", agent: id, "dry-run": "", ...force }, []);

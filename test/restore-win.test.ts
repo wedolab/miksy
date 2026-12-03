@@ -16,7 +16,7 @@ const tgt = (p: string) => readlinkSync(p).replaceAll("\\", "/").replace(/^\/\/\
 const w = (p: string) => p.replaceAll("/", "\\");
 const restore = (copy: string, home: string) => {
   const saved: string[] = [];
-  const r = applyRestore(planRestore(copy, home), home, (p) => saved.push(p));
+  const r = applyRestore(planRestore(copy, home), home, (p) => { saved.push(p); });
   return { failed: r.failed, saved };
 };
 const linkKind = (p: string) => {

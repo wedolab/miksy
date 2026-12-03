@@ -10,6 +10,11 @@
   "scripts": {
     "miksy": "bun src/cli.ts",
     "test": "bun test --parallel",
-    "release": "bun scripts/release.ts"
+    "release": "bun scripts/release.ts",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.3",
+    "typescript": "7.0.2"
   }
 }

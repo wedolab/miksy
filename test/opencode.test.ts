@@ -7,7 +7,7 @@ import { currentGlobal, currentProject, readJsonc } from "../adapters/opencode/c
 import type { Machine, Resolved } from "../src/types";
 import { plan } from "../src/apply";
 import { emptyState } from "../src/manifest";
-import { expectCode } from "./helpers";
+import { expectCode, isOwn } from "./helpers";
 
 const temp = mkdtempSync(join(tmpdir(), "opencode-test-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -94,7 +94,7 @@ describe("opencode", () => {
     const { cfg, machine, project } = fixture();
     writeFileSync(join(project, "opencode.json"), JSON.stringify({ $schema: "x", instructions: [".opencode/miksy.md"], mcp: { old: { type: "local", command: ["o"] } } }));
     const r = opencode.render(cfg, { scope: "project", dir: project, rel: "project" }, machine, { ownedFiles: [join(project, "opencode.json").replaceAll("\\", "/")] });
-    const own = r.files.find((f) => f.path === "opencode.json");
+    const own = r.files.filter(isOwn).find((f) => f.path === "opencode.json");
     expect(own?.mode).toBe("own");
     expect(JSON.parse(own!.content).mcp.servers).toEqual({ ctx: { type: "local", command: ["npx", "x"], environment: { TOKEN: "v" } } });
     expect(r.warnings).toEqual([]);
@@ -114,7 +114,7 @@ describe("opencode", () => {
     writeFileSync(join(project, ".opencode", "opencode.json"), JSON.stringify({ mcp: { team: { type: "remote", url: "https://t.com" } } }));
     const r = opencode.render(cfg, { scope: "project", dir: project, rel: "project" }, machine);
     expect(r.warnings.join("\n")).toContain(".opencode/opencode.json тоже загрузится");
-    const own = r.files.find((f) => f.path === "opencode.json");
+    const own = r.files.filter(isOwn).find((f) => f.path === "opencode.json");
     expect(own?.mode).toBe("own");
     expect(JSON.parse(own!.content).instructions).toEqual([".opencode/miksy.md"]);
     expect(r.files.some((f) => f.path === ".opencode/miksy.md")).toBe(true);
@@ -124,13 +124,13 @@ describe("opencode", () => {
   test("skills: patch подменяет файл, бинарник без patch пропускается", () => {
     const { machine, dir } = fixture();
     writeFileSync(join(dir, "skill", "bin.dat"), Buffer.from([0, 1, 2, 255]));
-    const cfg = {
+    const cfg: Resolved = {
       layers: ["l"], instructions: [], notes: [],
       mcp: [],
       skills: [{ item: { name: "s", dir: join(dir, "skill"), patch: { "SKILL.md": "---\nname: s\ndescription: fixed\n---\n" } }, layer: "l" }],
-    } as const;
+    };
     const r = opencode.render(cfg, { scope: "global" }, machine);
-    expect(r.files.find((f) => f.path === ".config/opencode/skills/s/SKILL.md")!.content).toContain("fixed");
+    expect(r.files.filter(isOwn).find((f) => f.path === ".config/opencode/skills/s/SKILL.md")!.content).toContain("fixed");
     expect(r.files.some((f) => f.path.endsWith("bin.dat"))).toBe(false);
     expect(r.warnings.join("\n")).toContain("бинарный файл bin.dat пропущен");
   });

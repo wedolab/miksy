@@ -12,7 +12,7 @@ import { worstCode } from "./args";
 import { checkTree, containsProjects, currentOs, ENGINE, findConfig, hasConfig, LAYER_PARTS, loadMachine, loadMap, loadSecrets, orphanTreeDirs, parseYaml, rootAway, treeGroups } from "./load";
 import { locate, machineRoots, type Root, rootKey, suggestTree, treeAbove, treeJoin } from "./roots";
 import { agentId, detectAgents, notConnectedText } from "./agentid";
-import { ADAPTERS, rulesExample } from "./agents";
+import { rulesExample } from "./agents";
 export { detectAgents };
 import { backup } from "./backup";
 import { loadManifest, saveManifest, writeAtomic } from "./manifest";
@@ -574,7 +574,7 @@ export function setup(o: SetupOptions): number {
     // отдельные привязки вместо {…} (круг 8b, C5). Основным стал новый каталог — рецепта нет: нужный прежний остаётся
     // основным по вопросу «Оставить её основной…» ниже (круг 10p)
     const backHint = (raw: string, from: string | null) => {
-      const add = `miksy root add ${quoteArg(kept)} --tree ${treeArg(raw)}`;
+      const add = `miksy root add ${quoteArg(kept!)} --tree ${treeArg(raw)}`;
       if (from === null) return `${add}.`;
       const braces = /[,}]/.test(raw)
         ? `в {…} — отдельной привязкой к каждой его папке ({Org,Lab}/** → ${raw}/Org/** и ${raw}/Lab/**: запятая или } в имени раздела внутри {…} сломали бы шаблон)`

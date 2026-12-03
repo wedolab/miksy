@@ -54,4 +54,4 @@ export function inProcess(f: { config: string; home: string; dir: string }, args
 }
 
 // Учёт miksy конфигурации (local/state/manifest.json)
-export const ledger = (config: string) => JSON.parse(read(`${config}/local/state/manifest.json`) || "{\"targets\":{}}") as { targets: Record<string, any>; roots?: Record<string, string>; engine?: string };
+export const ledger = (config: string) => JSON.parse(read(`${config}/local/state/manifest.json`) || "{\"targets\":{}}") as { targets: Record<string, any>; roots?: Record<string, string>; engine?: string; forgotten?: Record<string, unknown> };

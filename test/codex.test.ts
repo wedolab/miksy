@@ -8,7 +8,7 @@ import { currentGlobal, currentProject } from "../adapters/codex/current";
 import type { Machine, Resolved } from "../src/types";
 import { apply, plan } from "../src/apply";
 import { emptyState, sha } from "../src/manifest";
-import { expectCode } from "./helpers";
+import { expectCode, tomlOf } from "./helpers";
 
 const temp = mkdtempSync(join(tmpdir(), "codex-test-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -111,7 +111,7 @@ describe("codex", () => {
     rmSync(path);
     const wanted = codex.render(cfg, target, machine);
     const { state } = apply(plan(wanted, target, machine, emptyState(), false), emptyState());
-    expect(Bun.TOML.parse(readFileSync(path, "utf8")).developer_instructions).toBe("# A");
+    expect(tomlOf(readFileSync(path, "utf8")).developer_instructions).toBe("# A");
     expect(readFileSync(join(project, ".git/info/exclude"), "utf8")).toContain("/.codex/config.toml");
     expect(plan(wanted, target, machine, state, false)).toEqual([]);
     const { state: cleaned } = apply(plan({ files: [], warnings: [] }, target, machine, state, false), state);

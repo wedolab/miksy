@@ -240,7 +240,7 @@ function redirected(res: Response): string {
 // streaming — поток открыт (ответ сервера получен); waiters — запросы, принятые 202/204: их ответ придёт в потоке
 let streaming = false;
 let streamSession: string | undefined;
-let streamCtl: AbortController | null = null;
+let streamCtl = null as AbortController | null; // as: присваивается в функциях — иначе TS считает null навсегда
 let closing = false;
 const waiters = new Map<string, () => void>();
 // Предел переподключений: обрывов подряд без единого события; пауза — retry сервера или 1 с, растёт до 30 с
